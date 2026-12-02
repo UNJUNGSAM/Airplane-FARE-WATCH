@@ -1,0 +1,66 @@
+name: keep-alive
+
+# Streamlit Community Cloud 절전('Your app is in the oven...') 방지.
+# 6시간마다 Headless Chromium으로 앱에 접속해 WebSocket 세션을 열어 두고,
+# 혹시 이미 절전 상태라면 "Yes, get this app back up!" 버튼을 자동 클릭해 깨웁니다.
+#
+# 설정 방법:
+#   GitHub 저장소 -> Settings -> Secrets and variables -> Actions -> Variables
+#   -> New repository variable:
+#      Name:  STREAMLIT_APP_URL  (여러 개면 STREAMLIT_APP_URLS 에 쉼표로 구분)
+#      Value: https://내-앱-주소.streamlit.app
+on:
+  schedule:
+    - cron: "15 */6 * * *"    # 하루 4회 (6시간 간격)
+  workflow_dispatch:
+    inputs:
+      urls:
+        description: "테스트할 Streamlit 앱 URL (비워두면 저장소 변수 사용)"
+        required: false
+        default: ""
+
+concurrency:
+  group: keep-alive
+  cancel-in-progress: false
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: 저장소 체크아웃
+        uses: actions/checkout@v4
+
+      - name: Python 설치
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: URL 설정 확인
+        id: check_url
+        env:
+          INPUT_URLS: ${{ github.event.inputs.urls }}
+          VAR_URLS: ${{ vars.STREAMLIT_APP_URLS }}
+          VAR_URL: ${{ vars.STREAMLIT_APP_URL }}
+          SEC_URL: ${{ secrets.STREAMLIT_APP_URL }}
+        run: |
+          TARGET="${INPUT_URLS:-${VAR_URLS:-${VAR_URL:-${SEC_URL}}}}"
+          if [ -z "$TARGET" ]; then
+            echo "has_url=false" >> "$GITHUB_OUTPUT"
+            echo "STREAMLIT_APP_URL 변수가 아직 설정되지 않았습니다. 저장소 Settings -> Variables 에 등록해 주세요."
+          else
+            echo "has_url=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Playwright 및 Chromium 설치
+        if: steps.check_url.outputs.has_url == 'true'
+        run: |
+          python -m pip install --upgrade pip
+          pip install playwright
+          playwright install chromium --with-deps
+
+      - name: Streamlit 앱 깨우기 실행
+        if: steps.check_url.outputs.has_url == 'true'
+        env:
+          STREAMLIT_APP_URLS: ${{ github.event.inputs.urls || vars.STREAMLIT_APP_URLS || vars.STREAMLIT_APP_URL || secrets.STREAMLIT_APP_URL }}
+        run: python tools/keep_alive.py

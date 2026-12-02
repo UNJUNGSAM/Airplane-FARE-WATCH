@@ -7,20 +7,15 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent.parent
 HERE = Path(__file__).resolve().parent.parent
 for _p in (str(HERE), str(ROOT)):
-    while _p in sys.path:  # 루트가 항상 앞서도록 재정렬
+    while _p in sys.path:
         sys.path.remove(_p)
     sys.path.insert(0, _p)
 
 import streamlit as st
 
-import importlib
 import shared
-try:
-    importlib.reload(shared)
-except Exception:
-    pass
 
-_NEEDS_SHARED = "2026-10-02.01"
+_NEEDS_SHARED = "2026-12-02.01"
 if getattr(shared, "SHARED_REVISION", "") < _NEEDS_SHARED:
     st.error(
         "**배포된 새 코드가 아직 적용되지 않았습니다.** "
@@ -49,12 +44,29 @@ if not watches:
     )
     st.stop()
 
-# 선택 상태는 위젯 키로 보관하여 타이틀 바에서도 참조합니다
 opts = shared.watch_options(watches)
 labels = list(opts.keys())
+
+# 대시보드에서 /flights?watch=<id> 로 넘어온 경우 해당 조건 자동 선택
+_watch_param = st.query_params.get("watch")
+if _watch_param:
+    try:
+        req_wid = int(_watch_param)
+        for lbl, oid in opts.items():
+            if oid == req_wid:
+                st.session_state["flt_watch"] = lbl
+                break
+    except (TypeError, ValueError):
+        pass
+    try:
+        del st.query_params["watch"]
+    except KeyError:
+        pass
+
 picked = st.session_state.get("flt_watch")
 if picked not in opts:
     picked = labels[0]
+    st.session_state["flt_watch"] = picked
 wid = opts[picked]
 w = next((x for x in watches if x.id == wid), watches[0])
 d = shared.load_watch_data(db, w)
@@ -66,22 +78,19 @@ shared.page_header(
     desc="선택한 감시 조건으로 즉시 조회하거나, 마지막 조회 결과를 확인합니다.",
     meta_label="마지막 조회",
     meta_value=shared.ts(w.last_checked_at),
-    cta_label="구글 항공권 열기",
+    cta_label="구글 항공권 열기 ↗",
     cta_href=shared.flights_search_url(w),
     attached=False,
 )
 
 left, right = st.columns([1, 2.55], gap="medium")
 
-# ---------------------------------------------------------------------------
-# 좌측 필터 패널
-# ---------------------------------------------------------------------------
 with left:
     with st.container(key="ap_filters"):
         st.markdown('<div class="ap-panel-title">조회 대상</div>', unsafe_allow_html=True)
         st.selectbox("감시 조건", labels, key="flt_watch", label_visibility="collapsed")
-        refresh = st.button("지금 조회", type="primary", width="stretch")
-        if st.button("가격 추이 보기", width="stretch"):
+        refresh = st.button("🔍 지금 조회", type="primary", width="stretch")
+        if st.button("📈 가격 추이 보기", width="stretch"):
             st.session_state["chart_watch_id"] = wid
             st.switch_page("pages/3_trend.py")
 
@@ -112,18 +121,14 @@ with left:
                 unsafe_allow_html=True,
             )
 
-# ---------------------------------------------------------------------------
-# 우측 결과
-# ---------------------------------------------------------------------------
 if refresh:
-    # 원격 최신본 위에서 조회하고 결과를 커밋한다 (클라우드 이력 유실 방지)
     base_sha = shared.sync_begin()
     db = shared.get_db()
     w = db.get_watch(wid) or w
-    with st.spinner("구글 항공권을 조회하고 있습니다."):
+    with st.spinner("구글 항공권을 조회하고 있습니다..."):
         try:
             res = shared.check_watch(db, shared.get_provider(), shared.get_gemini(), w)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             res = {"ok": False, "error": str(exc)}
     with right:
         if res["ok"]:
@@ -163,7 +168,7 @@ with right:
     offers = d["offers"]
     if not offers:
         st.markdown(
-            '<div class="ap-panel" style="margin-top:14px;">'
+            '<div class="ap-panel">'
             '<div class="ap-panel-h">조회 결과</div>'
             '<div class="ap-empty">조회 기록이 없습니다. 왼쪽의 '
             '<b>지금 조회</b>를 눌러 주십시오.</div></div>',
@@ -171,12 +176,13 @@ with right:
         )
     else:
         search_url = shared.flights_search_url(w)
+        sky_url = shared.skyscanner_search_url(w)
         rows_html = "".join(
-            shared.offer_row_html(o, w.currency, search_url, rank)
+            shared.offer_row_html(o, w.currency, search_url, rank, sky_url=sky_url)
             for rank, o in enumerate(offers)
         )
         st.markdown(
-            f'<div class="ap-panel" style="margin-top:14px;">'
+            f'<div class="ap-panel">'
             f'<div class="ap-panel-h">조회 결과'
             f'<span class="n">{len(offers):,}건 · '
             f'{shared.ts(offers[0]["checked_at"])}</span></div>'
@@ -185,6 +191,6 @@ with right:
         )
         st.markdown(
             '<div class="ap-note">가격은 조회 시점 기준이며 실제 예약 화면과 다를 수 '
-            '있습니다. 각 행의 <b>구글 항공권 확인</b>에서 최종 확인하여 주십시오.</div>',
+            '있습니다. 각 행의 <b>구글 · 스카이</b> 링크에서 최종 확인하여 주십시오.</div>',
             unsafe_allow_html=True,
         )

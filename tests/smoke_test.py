@@ -88,8 +88,13 @@ def main() -> int:
     check("귀국 시간대 업데이트", w2b.ret_hour_from == 12 and w2b.ret_hour_to == 2)
     check("경유 필터 업데이트", w2b.max_stops == 1)
 
-    # ---------- Gemini 파싱 정규화 ----------
-    from app.services.gemini_service import normalize_draft
+    # ---------- Gemini 파싱 정규화 · JSON 언래핑 · 폴백 파서 ----------
+    from datetime import date
+    from app.services.gemini_service import (
+        _extract_json_items,
+        normalize_draft,
+        parse_watch_query_fallback,
+    )
 
     nd = normalize_draft({
         "origin": "icn", "destination": "DAD", "depart_date": "2026-09-23",
@@ -116,6 +121,41 @@ def main() -> int:
                            "label": "푸꾸옥 9/24"})
     check("normalize 경유 필터", nd3["max_stops"] == 0
           and "직항" not in nd3["label"])
+
+    # 출발지 생략 시 ICN 기본값 + 한글 도시명 + 만원 가격 파싱 + 과거 날짜 내년 보정
+    nd4 = normalize_draft(
+        {"destination": "다낭", "depart_date": "2026-03-10", "trip_type": "round",
+         "target_price": "35만원", "dep_hour_from": 20, "dep_hour_to": 2},
+        roll_past_dates=True, today=date(2026, 12, 2),
+    )
+    check("출발지 생략 기본 ICN + 한글 도시 변환",
+          nd4["origin"] == "ICN" and nd4["destination"] == "DAD")
+    check("과거 날짜 자동 내년 보정 + 왕복 기본 3박4일",
+          nd4["depart_date"] == "2027-03-10" and nd4["return_date"] == "2027-03-13")
+    check("만원 단위 금액 + 야간 시간대 보정",
+          nd4["target_price"] == 350000.0 and nd4["dep_hour_from"] == 20 and nd4["dep_hour_to"] == 23)
+
+    # 래핑된 JSON 언래핑
+    wrapped = '```json\n{"conditions": [{"destination": "NRT", "depart_date": "2027-05-01"}]}\n```'
+    items = _extract_json_items(wrapped)
+    check("래핑 JSON 언래핑", len(items) == 1 and items[0]["destination"] == "NRT")
+
+    # 내장 한국어 폴백 파서
+    fb = parse_watch_query_fallback(
+        "1월 15일 출발 1월 19일 귀국 다낭, 나트랑 직항 밤비행기 35만원 이하 왕복",
+        today=date(2026, 12, 2),
+    )
+    check("폴백 파서 다중 목적지", [x["destination"] for x in fb] == ["DAD", "CXR"])
+    check("폴백 파서 날짜/목표가/직항/밤비행기",
+          fb[0]["depart_date"] == "2027-01-15" and fb[0]["return_date"] == "2027-01-19"
+          and fb[0]["target_price"] == 350000.0 and fb[0]["max_stops"] == 0
+          and fb[0]["dep_hour_from"] == 19)
+
+    fb2 = parse_watch_query_fallback("부산 출발 오사카 3박 4일 25만원", today=date(2026, 12, 2))
+    check("폴백 파서 출발지/박수",
+          fb2[0]["origin"] == "PUS" and fb2[0]["destination"] == "KIX"
+          and fb2[0]["trip_type"] == "round" and fb2[0]["target_price"] == 250000.0)
+
     db.delete_watch(wid2)  # 뒤의 활성 조회 검증을 위해 정리
 
     # ---------- 공항 메타데이터 ----------

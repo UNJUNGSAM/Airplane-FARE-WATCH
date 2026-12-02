@@ -1,4 +1,4 @@
-"""조건 등록 페이지 - 자연어(Gemini) 등록, 기존 조건 기반 다른 공항 복제 등록, 상세 폼 입력."""
+"""조건 등록 페이지 - AI 문장 등록(Gemini + 폴백), 상세 직접 입력, 기존 조건 복제."""
 from __future__ import annotations
 
 import html
@@ -6,25 +6,21 @@ import re
 import sys
 from datetime import date, timedelta
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 HERE = Path(__file__).resolve().parent.parent
 for _p in (str(HERE), str(ROOT)):
-    while _p in sys.path:  # 루트가 항상 앞서도록 재정렬
+    while _p in sys.path:
         sys.path.remove(_p)
     sys.path.insert(0, _p)
 
 import pandas as pd
 import streamlit as st
 
-import importlib
 import shared
-try:
-    importlib.reload(shared)
-except Exception:
-    pass
 
-_NEEDS_SHARED = "2026-10-02.01"
+_NEEDS_SHARED = "2026-12-02.01"
 if getattr(shared, "SHARED_REVISION", "") < _NEEDS_SHARED:
     st.error(
         "**배포된 새 코드가 아직 적용되지 않았습니다.** "
@@ -36,10 +32,10 @@ shared.boot("register", "조건 등록")
 
 db = shared.get_db()
 registered = db.list_watches(active_only=False)
+today = date.today()
 
 
 def _watch_key(origin, dest, depart, trip, ret):
-    """같은 감시로 볼 조건의 식별자 (노선·날짜·유형)."""
     return shared.watch_unique_key(origin, dest, depart, trip, ret)
 
 
@@ -47,30 +43,77 @@ def _find_same(origin, dest, depart, trip, ret):
     return shared.find_duplicate_watch(registered, origin, dest, depart, trip, ret)
 
 
+def _check_newly_added(watch_ids: list[int]) -> tuple[int, int]:
+    """방금 등록한 조건들에 대해 즉시 1회 가격 조회를 수행하고 커밋한다."""
+    if not watch_ids:
+        return 0, 0
+    base_sha = shared.sync_begin()
+    fresh_db = shared.get_db()
+    provider = shared.get_provider()
+    gemini = shared.get_gemini()
+    ok_n, noti_n = 0, 0
+    prog = st.progress(0, text="등록한 조건의 현재 가격을 조회하고 있습니다...")
+    for idx, wid in enumerate(watch_ids):
+        w = fresh_db.get_watch(wid)
+        if not w:
+            continue
+        prog.progress((idx + 1) / len(watch_ids), text=f"조회 중 ({idx + 1}/{len(watch_ids)}): {w.origin}→{w.destination}")
+        try:
+            res = shared.check_watch(fresh_db, provider, gemini, w)
+            if res.get("ok"):
+                ok_n += 1
+            if res.get("notified"):
+                noti_n += 1
+        except Exception:  # noqa: BLE001
+            pass
+    prog.empty()
+    if ok_n:
+        shared.sync_commit(f"chore: 신규 조건 {ok_n}건 초기 가격 조회", base_sha)
+    return ok_n, noti_n
+
+
 shared.page_header(
     eyebrow="Watch registration",
     title="감시 조건 등록",
-    desc="자연어로 한 번에 등록하거나, 기존 조건을 다른 여행지로 복제하거나, 상세 항목을 직접 입력합니다.",
+    desc="자연어 문장으로 한 번에 등록하거나, 직접 입력·기존 조건 복제로 빠르게 추가합니다.",
     meta_label="등록된 조건",
     meta_value=f"{len(registered):,}건",
     attached=False,
 )
 
+# 직전 등록 결과 플래시 배너 (rerun 후에도 유지)
+reg_flash = st.session_state.pop("reg_flash", None)
+if reg_flash:
+    (st.success if reg_flash.get("ok", True) else st.warning)(reg_flash["msg"])
+    fc1, fc2, _ = st.columns([1.2, 1.2, 3.6])
+    if fc1.button("대시보드 보기", key="flash_goto_home", width="stretch"):
+        st.switch_page("app.py")
+    if fc2.button("조건 관리 보기", key="flash_goto_watches", width="stretch"):
+        st.switch_page("pages/4_watches.py")
+
 # ---------------------------------------------------------------------------
-# 등록 모드 전환 탭 / 세그먼트
+# 등록 모드 전환 세그먼트
 # ---------------------------------------------------------------------------
 REG_MODES = [
-    "💬 자연어 등록 (Gemini)",
-    "🔄 기존 조건 복제 등록 (다른 공항 추가)",
+    "💬 AI 문장 등록",
     "📝 상세 직접 입력",
+    "🔄 기존 조건 복제",
 ]
 
-# 외부나 세션에서 요청된 모드가 있으면 우선 반영
-req_mode = st.session_state.pop("reg_mode", None)
-if req_mode and req_mode in REG_MODES:
-    st.session_state["reg_mode_radio"] = req_mode
+# 구버전 모드명 호환 매핑
+_LEGACY_MODE_MAP = {
+    "💬 자연어 등록 (Gemini)": REG_MODES[0],
+    "🔄 기존 조건 복제 등록 (다른 공항 추가)": REG_MODES[2],
+    "📝 상세 직접 입력": REG_MODES[1],
+}
 
-if "reg_mode_radio" not in st.session_state or st.session_state["reg_mode_radio"] not in REG_MODES:
+req_mode = st.session_state.pop("reg_mode", None)
+if req_mode:
+    req_mode = _LEGACY_MODE_MAP.get(req_mode, req_mode)
+    if req_mode in REG_MODES:
+        st.session_state["reg_mode_radio"] = req_mode
+
+if st.session_state.get("reg_mode_radio") not in REG_MODES:
     st.session_state["reg_mode_radio"] = REG_MODES[0]
 
 cur_mode = st.radio(
@@ -81,607 +124,524 @@ cur_mode = st.radio(
     label_visibility="collapsed",
 )
 
-st.markdown("<div style='margin-bottom: 14px;'></div>", unsafe_allow_html=True)
+st.markdown("<div style='height:8px;'></div>", unsafe_allow_html=True)
 
 
 # ===========================================================================
-# 1. 자연어 등록 (Gemini)
+# 1. AI 문장 등록 (Gemini + 규칙 기반 폴백 + 인라인 편집)
 # ===========================================================================
-if cur_mode == "💬 자연어 등록 (Gemini)":
-    st.markdown(
-        """
-        <div style="background: linear-gradient(135deg, rgba(36,48,80,0.90), rgba(19,128,184,0.88)), url('https://images.unsplash.com/photo-1507525428034-b723cf961d3e?auto=format&fit=crop&w=1200&q=80') center/cover no-repeat;
-                    border-radius: 12px; padding: 16px 22px; color: #ffffff; margin-bottom: 16px; display: flex; align-items: center; justify-content: space-between; box-shadow: 0 4px 12px rgba(19,27,48,.10);">
-          <div>
-            <div style="font-size:15px;font-weight:700;letter-spacing:-.01em;">🌴 여행지 다중 감시 · AI 스마트 등록</div>
-            <div style="font-size:12.5px;color:#e1edf8;margin-top:4px;">"9월말 다낭이나 나트랑 직항 밤비행기 35만원 이하"처럼 문장으로 편하게 등록하세요.</div>
-          </div>
-          <div style="font-size:30px;opacity:0.95;">✈️</div>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
+if cur_mode == REG_MODES[0]:
+    # 항상 미래 날짜로 동적 생성되는 추천 예시 문장
+    ex1_dep = today + timedelta(days=28)
+    ex1_ret = ex1_dep + timedelta(days=4)
+    ex2_dep = today + timedelta(days=45)
+    ex2_ret = ex2_dep + timedelta(days=3)
+    ex3_dep = today + timedelta(days=60)
+    ex3_ret = ex3_dep + timedelta(days=4)
 
-    shared.section("자연어 등록 (Gemini)")
-    st.caption("목적지가 여러 곳이거나 시간대·직항 조건이 있어도 한 번에 등록할 수 있습니다.")
-
-    # 추천 예시 칩 버튼 (빠른 입력 편의성)
-    st.markdown("<div style='font-size:11.5px;font-weight:600;color:#6c7585;margin-bottom:4px;'>💡 클릭하여 추천 예시 문장 바로 넣기:</div>", unsafe_allow_html=True)
-    ec1, ec2, ec3 = st.columns(3)
-    if ec1.button("🌴 다낭/나트랑 밤비행기 35만원", key="ex_btn_1", use_container_width=True):
-        st.session_state["nl_text_input"] = "9월 25일 이후 다낭이나 나트랑 직항 밤비행기 35만원 이하 왕복"
-        st.rerun()
-    if ec2.button("🗼 황금연휴 도쿄/후쿠오카 왕복", key="ex_btn_2", use_container_width=True):
-        st.session_state["nl_text_input"] = "10월 3일 출발 10월 7일 귀국 도쿄 또는 후쿠오카 직항 왕복"
-        st.rerun()
-    if ec3.button("🐘 방콕 직항 40만원 이하", key="ex_btn_3", use_container_width=True):
-        st.session_state["nl_text_input"] = "11월 15일 출발 11월 19일 귀국 방콕 직항 40만원 이하"
-        st.rerun()
-
-    nl_text = st.text_area(
-        "원하는 일정을 문장으로 입력하십시오",
-        placeholder=(
-            "예) 9월 23일 오후 8시 이후 또는 9월 24일 오전 출발, "
-            "다낭·나트랑·푸꾸옥 직항 중 가격이 내려가면 알려 주십시오"
-        ),
-        height=88,
-        key="nl_text_input",
-    )
-    if st.button("Gemini로 분석", type="primary", key="nl_analyze_btn", width="stretch"):
-        if not nl_text.strip():
-            st.warning("분석할 내용을 입력하여 주십시오.")
-        elif not shared.get_gemini().available:
-            st.error("GEMINI_API_KEY가 설정되지 않았습니다. 상세 직접 입력 또는 복제 등록을 이용하여 주십시오.")
-        else:
-            try:
-                drafts = shared.get_gemini().parse_watch_query(nl_text)
-                st.session_state["nl_drafts"] = drafts
-                shared.prefill_form(drafts[0])
-                if len(drafts) > 1:
-                    st.success(f"분석을 완료하였습니다. 감시 조건 {len(drafts):,}건을 확인하였습니다.")
-                else:
-                    d0 = drafts[0]
-                    st.success(
-                        f"분석을 완료하였습니다. {d0['origin']} → {d0['destination']} "
-                        f"({d0['depart_date']}) 결과를 확인 후 아래에서 등록하여 주십시오."
-                    )
-            except Exception as exc:  # noqa: BLE001
-                st.error(f"자연어 분석에 실패하였습니다. ({exc})")
-                st.info(
-                    "Gemini 서버가 일시적으로 혼잡할 수 있습니다. 자동 재시도와 대체 모델 전환을 "
-                    "수행하였으나 실패하였습니다. 30초 후 다시 시도하시거나 상세 직접 입력을 "
-                    "이용하여 주십시오."
-                )
-
-    # --- 분석 결과 미리보기 (세션 유지) ---
-    drafts = st.session_state.get("nl_drafts")
-    if drafts:
+    with st.container(border=True):
         st.markdown(
-            f'<div class="ap-note" style="margin-top:14px; margin-bottom:8px;">분석 결과 '
-            f'총 <b>{len(drafts):,}건</b>의 일정이 생성되었습니다. 등록할 조건을 선택하여 주십시오.</div>',
+            '<div style="font-size:15px;font-weight:700;color:#0f172a;margin-bottom:4px;">'
+            '원하는 항공권 조건을 편하게 문장으로 입력해 보세요</div>'
+            '<div style="font-size:12.5px;color:#64748b;margin-bottom:12px;">'
+            '목적지 여러 곳, 왕복/편도, 직항, 출발 시간대, 목표 가격을 한 문장에 적으면 '
+            'Gemini가 조건 카드로 자동 변환합니다. 변환된 값은 등록 전에 자유롭게 수정할 수 있습니다.</div>',
             unsafe_allow_html=True,
         )
 
-        selected_indices = []
-        for idx, d in enumerate(drafts):
-            stops_str = {None: "경유 무관", 0: "직항만", 1: "1회경유"}.get(d.get("max_stops"), "무관")
-            dep_win = shared.time_window_parts(d.get("dep_hour_from"), d.get("dep_hour_to"))
-            ret_info = ""
-            if d.get("trip_type") == "round" and d.get("return_date"):
-                ret_win = shared.time_window_parts(d.get("ret_hour_from"), d.get("ret_hour_to"))
-                ret_info = f" ~ 오는 날 {d['return_date']} ({ret_win})"
-
-            checked = st.checkbox(
-                f"**{d['label']}** : {d['origin']} → {d['destination']} | 가는 날 {d['depart_date']} ({dep_win}){ret_info} | {stops_str}",
-                value=True,
-                key=f"draft_check_{idx}",
+        # 빠른 예시 버튼
+        ec1, ec2, ec3 = st.columns(3)
+        if ec1.button(
+            f"다낭·나트랑 {ex1_dep.month}/{ex1_dep.day} 밤비행기 35만원",
+            key="ex_btn_1", width="stretch",
+        ):
+            st.session_state["nl_text_input"] = (
+                f"{ex1_dep.month}월 {ex1_dep.day}일 출발 {ex1_ret.month}월 {ex1_ret.day}일 귀국 "
+                "다낭, 나트랑 직항 밤비행기 35만원 이하 왕복"
             )
-            if checked:
-                selected_indices.append(idx)
+            st.rerun()
+        if ec2.button(
+            f"도쿄·후쿠오카 {ex2_dep.month}/{ex2_dep.day} 3박4일 직항",
+            key="ex_btn_2", width="stretch",
+        ):
+            st.session_state["nl_text_input"] = (
+                f"{ex2_dep.month}월 {ex2_dep.day}일 출발 도쿄 또는 후쿠오카 3박 4일 직항 30만원 이하"
+            )
+            st.rerun()
+        if ec3.button(
+            f"방콕 {ex3_dep.month}/{ex3_dep.day} 4박5일 40만원 이하",
+            key="ex_btn_3", width="stretch",
+        ):
+            st.session_state["nl_text_input"] = (
+                f"{ex3_dep.month}월 {ex3_dep.day}일 출발 {ex3_ret.month}월 {ex3_ret.day}일 귀국 "
+                "방콕 직항 왕복 40만원 이하"
+            )
+            st.rerun()
 
-        bcol1, bcol2, _ = st.columns([1.6, 1, 3.4])
-        selected_drafts = [drafts[i] for i in selected_indices]
+        nl_text = st.text_area(
+            "일정 문장",
+            placeholder=(
+                f"예) {ex1_dep.month}월 {ex1_dep.day}일 오후 8시 이후 출발, {ex1_ret.month}월 {ex1_ret.day}일 귀국 "
+                "다낭·나트랑·푸꾸옥 직항 왕복 35만원 이하면 알려줘"
+            ),
+            height=92,
+            key="nl_text_input",
+            label_visibility="collapsed",
+        )
+
+        ac1, ac2 = st.columns([2.2, 3.8], vertical_alignment="center")
+        analyze_clicked = ac1.button("✨ AI로 조건 분석하기", type="primary", key="nl_analyze_btn", width="stretch")
+        gemini_ready = shared.get_gemini().available
+        ac2.markdown(
+            (
+                '<div style="font-size:12px;color:#059669;font-weight:600;">'
+                '● Gemini AI 연동됨 (응답 지연 시 내장 파서 자동 보조)</div>'
+                if gemini_ready else
+                '<div style="font-size:12px;color:#d97706;font-weight:600;">'
+                '● GEMINI_API_KEY 미설정 — 내장 한국어 파서로 분석합니다</div>'
+            ),
+            unsafe_allow_html=True,
+        )
+
+    if analyze_clicked:
+        if not (nl_text or "").strip():
+            st.warning("분석할 문장을 먼저 입력하여 주십시오.")
+        else:
+            drafts: list[dict[str, Any]] = []
+            source = "gemini"
+            err_detail = ""
+            if gemini_ready:
+                with st.spinner("Gemini가 문장을 분석하여 조건을 생성하고 있습니다..."):
+                    try:
+                        drafts = shared.get_gemini().parse_watch_query(nl_text)
+                    except Exception as exc:  # noqa: BLE001
+                        err_detail = str(exc)
+                        source = "fallback"
+            else:
+                source = "fallback"
+
+            if not drafts and source == "fallback":
+                try:
+                    drafts = shared.parse_watch_query_fallback(nl_text)
+                except Exception as fb_exc:  # noqa: BLE001
+                    if err_detail:
+                        st.error(f"Gemini 분석 실패 ({err_detail}) 및 기본 파서 추출 실패 ({fb_exc})")
+                    else:
+                        st.error(f"문장에서 조건을 추출하지 못했습니다: {fb_exc}")
+                    st.info("목적지 도시명(예: 다낭, 도쿄, 오사카, 방콕)을 포함해 다시 입력하거나, '상세 직접 입력' 탭을 이용해 주세요.")
+
+            if drafts:
+                gen = int(st.session_state.get("nl_gen", 0)) + 1
+                st.session_state["nl_gen"] = gen
+                st.session_state["nl_drafts"] = drafts
+                st.session_state["nl_source"] = source
+                st.session_state["nl_err"] = err_detail
+                shared.prefill_form(drafts[0])
+                st.rerun()
+
+    # --- 분석 결과 검토 & 인라인 편집 ---
+    drafts = st.session_state.get("nl_drafts")
+    if drafts:
+        gen = int(st.session_state.get("nl_gen", 0))
+        nl_source = st.session_state.get("nl_source", "gemini")
+        nl_err = st.session_state.get("nl_err", "")
+
+        if nl_source == "fallback":
+            if nl_err:
+                st.warning(
+                    f"Gemini 일시 오류({nl_err})로 **내장 한국어 파서**가 초안을 대신 만들었습니다. "
+                    "아래 조건을 확인·수정한 뒤 등록해 주세요."
+                )
+            else:
+                st.info("내장 한국어 파서로 초안을 생성했습니다. 아래 내용을 확인·수정한 뒤 등록해 주세요.")
+        else:
+            st.success(f"Gemini 분석 완료! 총 **{len(drafts):,}건**의 감시 조건 초안을 만들었습니다. 확인 후 바로 등록하거나 세부 항목을 고칠 수 있습니다.")
+
+        airport_choices = shared.get_airport_choices()
+        edited_selected: list[dict[str, Any]] = []
+        validation_errors: list[str] = []
+
+        for idx, d in enumerate(drafts):
+            k = f"nld_{gen}_{idx}_"
+            orig_c = shared.choice_from_code(d.get("origin"))
+            dest_c = shared.choice_from_code(d.get("destination"))
+            dep_d_init = shared.safe_date(d.get("depart_date")) or (today + timedelta(days=14))
+            if dep_d_init < today:
+                dep_d_init = today + timedelta(days=14)
+            ret_d_init = shared.safe_date(d.get("return_date")) or (dep_d_init + timedelta(days=3))
+            if ret_d_init <= dep_d_init:
+                ret_d_init = dep_d_init + timedelta(days=3)
+
+            # 위젯 기본값 초기화 (생성 세대별 1회)
+            st.session_state.setdefault(k + "label", d.get("label") or "")
+            st.session_state.setdefault(k + "orig", orig_c if orig_c in airport_choices else airport_choices[0])
+            st.session_state.setdefault(k + "dest", dest_c if dest_c in airport_choices else airport_choices[0])
+            st.session_state.setdefault(k + "orig_direct", d.get("origin") or "")
+            st.session_state.setdefault(k + "dest_direct", d.get("destination") or "")
+            st.session_state.setdefault(k + "trip", "왕복" if d.get("trip_type") == "round" else "편도")
+            st.session_state.setdefault(k + "dep", dep_d_init)
+            st.session_state.setdefault(k + "ret", ret_d_init)
+            st.session_state.setdefault(k + "adults", max(1, min(9, int(d.get("adults") or 1))))
+            cur_val = (d.get("currency") or "KRW").upper()
+            st.session_state.setdefault(k + "cur", cur_val if cur_val in shared.CURRENCIES else "KRW")
+            st.session_state.setdefault(k + "target", float(d.get("target_price") or 0.0))
+            st.session_state.setdefault(k + "stops", {None: "전체", 0: "직항만", 1: "직항+1회경유"}.get(d.get("max_stops"), "전체"))
+            st.session_state.setdefault(k + "df", "제한없음" if d.get("dep_hour_from") is None else f"{int(d['dep_hour_from']):02d}시")
+            st.session_state.setdefault(k + "dt", "제한없음" if d.get("dep_hour_to") is None else f"{int(d['dep_hour_to']):02d}시")
+            st.session_state.setdefault(k + "rf", "제한없음" if d.get("ret_hour_from") is None else f"{int(d['ret_hour_from']):02d}시")
+            st.session_state.setdefault(k + "rt", "제한없음" if d.get("ret_hour_to") is None else f"{int(d['ret_hour_to']):02d}시")
+
+            # 현재 위젯 값 기준 미리보기 계산
+            cur_orig = (st.session_state[k + "orig_direct"].strip().upper()
+                        if str(st.session_state[k + "orig"]).startswith("DIRECT")
+                        else shared.code_from_choice(st.session_state[k + "orig"]))
+            cur_dest = (st.session_state[k + "dest_direct"].strip().upper()
+                        if str(st.session_state[k + "dest"]).startswith("DIRECT")
+                        else shared.code_from_choice(st.session_state[k + "dest"]))
+            cur_trip_v = "round" if st.session_state[k + "trip"] == "왕복" else "one-way"
+            cur_dep_str = st.session_state[k + "dep"].isoformat()
+            cur_ret_str = st.session_state[k + "ret"].isoformat() if cur_trip_v == "round" else None
+            dup = _find_same(cur_orig, cur_dest, cur_dep_str, cur_trip_v, cur_ret_str)
+
+            st.session_state.setdefault(k + "inc", dup is None)
+
+            with st.container(border=True):
+                hcol1, hcol2 = st.columns([0.55, 5.45], vertical_alignment="center")
+                inc = hcol1.checkbox("선택", key=k + "inc", label_visibility="collapsed")
+
+                dest_info = shared.airport_info(cur_dest)
+                flag = dest_info.get("flag") or "✈️"
+                sched_s = f"{cur_dep_str} ~ {cur_ret_str}" if cur_ret_str else cur_dep_str
+                target_v = float(st.session_state[k + "target"] or 0.0)
+                target_badge = (
+                    f'<span class="ap-badge teal">목표 {target_v:,.0f} {html.escape(st.session_state[k + "cur"])}</span>'
+                    if target_v > 0 else '<span class="ap-badge line">목표가 미설정</span>'
+                )
+                dup_badge = (
+                    f'<span class="ap-badge warn">이미 등록됨 ({shared.watch_code(dup)})</span>'
+                    if dup else '<span class="ap-badge ok">등록 가능</span>'
+                )
+                dep_win_s = shared.time_window_parts(
+                    shared.hour_value(st.session_state[k + "df"]),
+                    shared.hour_value(st.session_state[k + "dt"]),
+                )
+
+                hcol2.markdown(
+                    f'<div class="ap-wcard-head">'
+                    f'<div class="ap-wcard-route">'
+                    f'<span>{flag}</span>'
+                    f'<span class="mono">{html.escape(cur_orig)} → {html.escape(cur_dest)}</span>'
+                    f'<span>{html.escape(st.session_state[k + "label"] or dest_info["city"])}</span>'
+                    f'<span class="ap-badge line">{html.escape(st.session_state[k + "trip"])}</span>'
+                    f'<span class="ap-badge line">{html.escape(st.session_state[k + "stops"])}</span>'
+                    f'{target_badge} {dup_badge}'
+                    f'</div></div>'
+                    f'<div class="ap-wcard-meta">'
+                    f'일정 <b class="mono">{html.escape(sched_s)}</b> · '
+                    f'출발 <b>{html.escape(dep_win_s)}</b> · '
+                    f'성인 <b>{int(st.session_state[k + "adults"])}명</b>'
+                    f'</div>',
+                    unsafe_allow_html=True,
+                )
+
+                with st.expander("세부 항목 수정", expanded=(len(drafts) == 1)):
+                    e1, e2, e3 = st.columns([2.2, 1.4, 1.0])
+                    e1.text_input("라벨", key=k + "label")
+                    e2.radio("여행 유형", ["왕복", "편도"], horizontal=True, key=k + "trip")
+                    e3.number_input("성인", min_value=1, max_value=9, key=k + "adults")
+
+                    a1, a2 = st.columns(2)
+                    a1.selectbox("출발 공항", airport_choices, key=k + "orig")
+                    a2.selectbox("도착 공항", airport_choices, key=k + "dest")
+                    if str(st.session_state[k + "orig"]).startswith("DIRECT") or str(st.session_state[k + "dest"]).startswith("DIRECT"):
+                        da1, da2 = st.columns(2)
+                        if str(st.session_state[k + "orig"]).startswith("DIRECT"):
+                            da1.text_input("출발 IATA (3글자)", key=k + "orig_direct")
+                        if str(st.session_state[k + "dest"]).startswith("DIRECT"):
+                            da2.text_input("도착 IATA (3글자)", key=k + "dest_direct")
+
+                    d1, d2, d3 = st.columns([1.4, 1.4, 1.4])
+                    dep_val = d1.date_input("가는 날", min_value=today, key=k + "dep")
+                    is_round_d = (st.session_state[k + "trip"] == "왕복")
+                    if is_round_d:
+                        if st.session_state[k + "ret"] <= dep_val:
+                            st.session_state[k + "ret"] = dep_val + timedelta(days=3)
+                        d2.date_input("오는 날", min_value=dep_val + timedelta(days=1), key=k + "ret")
+                    else:
+                        d2.text_input("오는 날", value="편도 (해당 없음)", disabled=True, key=k + "ret_dis")
+                    d3.selectbox("경유 조건", shared.STOP_OPTIONS, key=k + "stops")
+
+                    t1, t2, t3, t4 = st.columns([1.1, 1.1, 1.5, 0.9])
+                    t1.selectbox("출발(이후)", shared.HOUR_OPTIONS, key=k + "df")
+                    t2.selectbox("출발(까지)", shared.HOUR_OPTIONS, key=k + "dt")
+                    t3.number_input("목표가 (0=미설정)", min_value=0.0, step=10000.0, key=k + "target")
+                    t4.selectbox("통화", shared.CURRENCIES, key=k + "cur")
+
+                    if is_round_d:
+                        rt1, rt2 = st.columns(2)
+                        rt1.selectbox("귀국 출발(이후)", shared.HOUR_OPTIONS, key=k + "rf")
+                        rt2.selectbox("귀국 출발(까지)", shared.HOUR_OPTIONS, key=k + "rt")
+
+            if inc:
+                fin_orig = (st.session_state[k + "orig_direct"].strip().upper()
+                            if str(st.session_state[k + "orig"]).startswith("DIRECT")
+                            else shared.code_from_choice(st.session_state[k + "orig"]))
+                fin_dest = (st.session_state[k + "dest_direct"].strip().upper()
+                            if str(st.session_state[k + "dest"]).startswith("DIRECT")
+                            else shared.code_from_choice(st.session_state[k + "dest"]))
+                fin_trip = st.session_state[k + "trip"]
+                fin_dep = st.session_state[k + "dep"]
+                fin_ret = st.session_state[k + "ret"] if fin_trip == "왕복" else None
+                df_v = shared.hour_value(st.session_state[k + "df"])
+                dt_v = shared.hour_value(st.session_state[k + "dt"])
+                rf_v = shared.hour_value(st.session_state[k + "rf"]) if fin_trip == "왕복" else None
+                rt_v = shared.hour_value(st.session_state[k + "rt"]) if fin_trip == "왕복" else None
+
+                errs = shared.validate_watch_input(fin_orig, fin_dest, fin_trip, fin_dep, fin_ret, df_v, dt_v, rf_v, rt_v)
+                if errs:
+                    validation_errors.append(f"[{idx + 1}번 조건] " + " / ".join(errs))
+                else:
+                    edited_selected.append({
+                        "label": str(st.session_state[k + "label"]).strip(),
+                        "origin": fin_orig,
+                        "destination": fin_dest,
+                        "trip_type": "round" if fin_trip == "왕복" else "one-way",
+                        "depart_date": fin_dep.isoformat(),
+                        "return_date": fin_ret.isoformat() if fin_ret else None,
+                        "adults": int(st.session_state[k + "adults"]),
+                        "currency": st.session_state[k + "cur"],
+                        "target_price": float(st.session_state[k + "target"]) if float(st.session_state[k + "target"] or 0) > 0 else None,
+                        "dep_hour_from": df_v,
+                        "dep_hour_to": dt_v,
+                        "ret_hour_from": rf_v,
+                        "ret_hour_to": rt_v,
+                        "max_stops": shared.stops_value(st.session_state[k + "stops"]),
+                    })
+
+        for ve in validation_errors:
+            st.error(ve)
+
+        do_check_nl = st.checkbox("등록 직후 현재 가격 1회 바로 조회", value=False, key="nl_check_after")
+
+        bcol1, bcol2, _ = st.columns([2.0, 1.2, 2.8])
         if bcol1.button(
-            f"선택한 {len(selected_drafts):,}건 등록",
+            f"선택한 {len(edited_selected):,}건 감시 등록",
             key="bulk_register",
             type="primary",
             width="stretch",
-            disabled=not selected_drafts,
+            disabled=(not edited_selected or bool(validation_errors)),
         ):
             fresh, skipped, seen = [], [], set()
-            for d in selected_drafts:
-                key = _watch_key(d["origin"], d["destination"], d["depart_date"],
-                                 d.get("trip_type") or "one-way", d.get("return_date"))
-                dup = _find_same(*key[:4], key[4])
-                if dup is not None or key in seen:
-                    skipped.append(d.get("label") or f"{d['origin']}→{d['destination']}")
+            for item in edited_selected:
+                uk = _watch_key(item["origin"], item["destination"], item["depart_date"],
+                                item["trip_type"], item["return_date"])
+                if _find_same(*uk[:4], uk[4]) is not None or uk in seen:
+                    skipped.append(item.get("label") or f"{item['origin']}→{item['destination']}")
                 else:
-                    seen.add(key)
-                    fresh.append(d)
+                    seen.add(uk)
+                    fresh.append(item)
 
+            added_ids: list[int] = []
+            synced = True
             if fresh:
-                def _bulk(dbase, _drafts=tuple(fresh)):
-                    for d in _drafts:
-                        dbase.add_watch(shared.draft_to_watch(d))
+                def _bulk(dbase, _items=tuple(fresh), _ids=added_ids):
+                    _ids.clear()
+                    for it in _items:
+                        _ids.append(dbase.add_watch(shared.draft_to_watch(it)))
 
-                shared.edit_with_sync(_bulk, f"feat: 자연어로 감시 조건 {len(fresh)}건 일괄 추가")
-                st.session_state["last_added_watch_code"] = f"{fresh[0]['origin']}→{fresh[0]['destination']}"
-                st.session_state["last_added_watch_draft"] = fresh[0]
+                synced = shared.edit_with_sync(_bulk, f"feat: AI 문장으로 감시 조건 {len(fresh)}건 추가")
+                if do_check_nl and added_ids:
+                    _check_newly_added(added_ids)
 
             st.session_state.pop("nl_drafts", None)
-            msg = f"조건 {len(fresh):,}건을 등록하였습니다."
-            if skipped:
-                msg += f" (이미 등록되어 건너뜀: {', '.join(skipped)})"
-            st.toast(msg)
+            if fresh:
+                msg = f"감시 조건 {len(fresh):,}건을 등록하였습니다."
+                if skipped:
+                    msg += f" (중복 제외: {', '.join(skipped)})"
+                st.session_state["reg_flash"] = {"ok": synced, "msg": msg}
+            else:
+                st.session_state["reg_flash"] = {
+                    "ok": False,
+                    "msg": f"선택한 조건이 모두 이미 등록되어 있습니다. ({', '.join(skipped)})",
+                }
             st.rerun()
 
-        if bcol2.button("목록 지우기", key="clear_drafts", width="stretch"):
+        if bcol2.button("초안 비우기", key="clear_drafts", width="stretch"):
             st.session_state.pop("nl_drafts", None)
             st.rerun()
-
-    # 등록 후 안내 배너 (같은 일정으로 다른 여행지 복제 추천)
-    if "last_added_watch_code" in st.session_state and registered:
-        last_code = st.session_state.get("last_added_watch_code")
-        st.markdown("<div style='margin-top:18px;'></div>", unsafe_allow_html=True)
-        cbox1, cbox2 = st.columns([3.5, 1.5], vertical_alignment="center")
-        with cbox1:
-            st.markdown(
-                f"💡 **방금 등록한 조건({last_code})과 동일한 일정으로 다른 여행지도 감시하시겠습니까?**<br>"
-                "<span style='font-size:12px;color:#6c7585;'>여행 기간, 출발 시간대, 직항 여부를 그대로 복사해 나트랑, 방콕, 후쿠오카 등을 원클릭 등록할 수 있습니다.</span>",
-                unsafe_allow_html=True,
-            )
-        with cbox2:
-            if st.button("🔄 다른 여행지로 복제 등록", type="primary", use_container_width=True, key="btn_goto_clone"):
-                st.session_state["reg_mode"] = "🔄 기존 조건 복제 등록 (다른 공항 추가)"
-                st.rerun()
 
 
 # ===========================================================================
-# 2. 기존 조건 복제 등록 (다른 공항 일괄 추가)
+# 2. 상세 직접 입력 (반응형 — st.form 미사용으로 왕복/직접입력 즉시 반영)
 # ===========================================================================
-elif cur_mode == "🔄 기존 조건 복제 등록 (다른 공항 추가)":
-    shared.section("기존 조건으로 다른 여행지(공항) 일괄 등록")
-    st.caption("이미 등록된 일정·시간대·경유·인원 조건을 그대로 가져와, 다른 국가나 여행지(공항)만 손쉽게 일괄 추가합니다.")
+elif cur_mode == REG_MODES[1]:
+    airport_choices = shared.get_airport_choices()
 
-    if not registered:
-        shared.render_empty_state(
-            title="등록된 감시 조건이 없습니다",
-            desc="복제할 기준 조건이 없습니다. 먼저 '자연어 등록' 또는 '상세 직접 입력'으로 첫 조건을 등록해 주세요.",
-            icon="🛫",
-            cta_label="💬 자연어 등록으로 이동",
-            cta_page="pages/2_register.py",
-        )
-    else:
-        # 기준 조건 선택
-        clone_id = st.session_state.pop("clone_watch_id", None) or st.session_state.get("selected_clone_watch_id")
+    # 기본값 안전 초기화 (왕복 기본, 과거 날짜 자동 보정)
+    st.session_state.setdefault("f_label", "")
+    st.session_state.setdefault("f_currency", "KRW")
+    st.session_state.setdefault("f_origin_sel", shared.choice_from_code("ICN"))
+    st.session_state.setdefault("f_dest_sel", shared.choice_from_code("DAD"))
+    st.session_state.setdefault("f_orig_direct", "")
+    st.session_state.setdefault("f_dest_direct", "")
+    st.session_state.setdefault("f_extra_dests", [])
+    st.session_state.setdefault("f_trip", "왕복")
+    st.session_state.setdefault("f_adults", 1)
 
-        sorted_watches = sorted(registered, key=lambda w: w.id or 0, reverse=True)
-        watch_map: dict[str, Any] = {}
-        default_idx = 0
-        for idx, w in enumerate(sorted_watches):
-            dest_info = shared.airport_info(w.destination)
-            desc = (
-                f"[{shared.watch_code(w)}] {w.origin} → {w.destination} ({dest_info['city']} {dest_info['flag']}) | "
-                f"{shared.schedule_text(w)} | "
-                f"{w.label or '라벨 없음'}"
-            )
-            watch_map[desc] = w
-            if clone_id and w.id == clone_id:
-                default_idx = idx
+    if "f_depart" not in st.session_state or st.session_state["f_depart"] < today:
+        st.session_state["f_depart"] = today + timedelta(days=14)
+    if "f_return" not in st.session_state or st.session_state["f_return"] <= st.session_state["f_depart"]:
+        st.session_state["f_return"] = st.session_state["f_depart"] + timedelta(days=3)
 
-        selected_desc = st.selectbox(
-            "복제할 기준 조건 선택",
-            options=list(watch_map.keys()),
-            index=default_idx,
-            help="이 조건의 여행 기간, 출발/귀국 시간대, 인원, 경유 조건이 복제 대상에 그대로 적용됩니다.",
-            key="clone_base_select",
-        )
-        base_w = watch_map[selected_desc]
-        st.session_state["selected_clone_watch_id"] = base_w.id
+    st.session_state.setdefault("f_depfrom", "제한없음")
+    st.session_state.setdefault("f_depto", "제한없음")
+    st.session_state.setdefault("f_stops", "직항만")
+    st.session_state.setdefault("f_retfrom", "제한없음")
+    st.session_state.setdefault("f_retto", "제한없음")
+    st.session_state.setdefault("f_target", 0.0)
+    st.session_state.setdefault("f_drop", 15)
+    st.session_state.setdefault("f_pctile", 10)
+    st.session_state.setdefault("f_cooldown", 6)
 
-        # 기준 조건 요약 카드 (고품질 글래스 카드 뷰)
-        base_dest_info = shared.airport_info(base_w.destination)
-        dep_win = shared.time_window_parts(base_w.dep_hour_from, base_w.dep_hour_to)
-        ret_win = shared.time_window_parts(base_w.ret_hour_from, base_w.ret_hour_to) if base_w.trip_type == "round" else "-"
-        stops_str = shared.stops_text(base_w)
-        target_str = f"{base_w.target_price:,.0f} {base_w.currency}" if base_w.target_price else "하락률 규칙만 적용"
-
+    with st.container(border=True):
         st.markdown(
-            f"""
-            <div style="background: linear-gradient(135deg, #f8fbfe 0%, #edf4fc 100%);
-                        border: 1px solid #c9d8ea; border-radius: 12px; padding: 16px 20px;
-                        margin-top: 8px; margin-bottom: 20px; box-shadow: 0 2px 8px rgba(19,27,48,0.04);">
-              <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid #dbe6f3; padding-bottom:10px; margin-bottom:12px;">
-                <div style="display:flex; align-items:center; gap:8px;">
-                  <span style="background:var(--navy); color:#fff; font-size:11px; font-weight:700; padding:3px 8px; border-radius:4px; font-family:var(--font-mono);">
-                    기준 조건
-                  </span>
-                  <span style="font-size:16px; font-weight:700; color:var(--ink);">
-                    {base_w.origin} → {base_w.destination} ({base_dest_info['city']} {base_dest_info['flag']})
-                  </span>
-                </div>
-                <div style="font-size:12.5px; font-weight:600; color:#475569; background:#fff; padding:3px 10px; border-radius:12px; border:1px solid #dbe6f3;">
-                  🏷️ {html.escape(base_w.label or '라벨 미지정')}
-                </div>
-              </div>
-              <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:10px; font-size:12.5px;">
-                <div>📅 <b>일정:</b> <span class="mono" style="color:var(--navy);font-weight:600;">{shared.schedule_text(base_w)}</span></div>
-                <div>✈️ <b>유형:</b> {'왕복' if base_w.trip_type == 'round' else '편도'} · 성인 {base_w.adults}명</div>
-                <div>⏰ <b>가는편 시간:</b> {dep_win}</div>
-                <div>⏰ <b>오는편 시간:</b> {ret_win}</div>
-                <div>🔄 <b>경유 필터:</b> {stops_str}</div>
-                <div>🎯 <b>목표가:</b> <span class="mono" style="font-weight:600;">{target_str}</span></div>
-              </div>
-            </div>
-            """,
+            '<div style="font-size:15px;font-weight:700;color:#0f172a;margin-bottom:4px;">'
+            '노선 · 일정 · 필터를 직접 지정해 등록합니다</div>'
+            '<div style="font-size:12.5px;color:#64748b;margin-bottom:14px;">'
+            '왕복/편도 전환과 직접 입력 칸이 즉시 반응합니다. 추가 도착 공항을 고르면 같은 일정으로 함께 등록됩니다.</div>',
             unsafe_allow_html=True,
         )
 
-        # --------------------------------------------------------
-        # 1. 대상 공항 선택
-        # --------------------------------------------------------
-        st.markdown("##### 1. 새로 추가할 도착 여행지(공항) 선택")
+        # 1) 여행 유형 · 인원 · 라벨 · 통화
+        r1, r2, r3 = st.columns([1.4, 2.2, 1.0])
+        trip = r1.radio("여행 유형", ["왕복", "편도"], horizontal=True, key="f_trip")
+        label = r2.text_input("라벨 (구분용 이름)", key="f_label", placeholder="예) 겨울방학 다낭 (비워두면 자동 생성)")
+        currency = r3.selectbox("통화", shared.CURRENCIES, key="f_currency")
 
-        # 빠른 추천 프리셋 버튼 (2행 그리드로 가독성 및 터치 영역 강화)
-        st.caption("⚡ **원클릭 빠른 프리셋 추가** (버튼을 누르면 아래 선택 목록에 즉시 추가됩니다):")
-        presets = shared.get_popular_region_presets()
-        preset_items = list(presets.items())
-
-        # 4열 그리드로 정돈
-        pr_cols = st.columns(4)
-        for pidx, (pname, pcodes) in enumerate(preset_items):
-            col_target = pr_cols[pidx % 4]
-            short_name = pname.split(" (")[0]
-            if col_target.button(short_name, key=f"preset_btn_{pidx}", use_container_width=True):
-                cur_selected = list(st.session_state.get("clone_dest_multisel", []))
-                added_count = 0
-                for c in pcodes:
-                    if c != base_w.destination:
-                        ch = shared.choice_from_code(c)
-                        if ch not in cur_selected and not ch.startswith("DIRECT"):
-                            cur_selected.append(ch)
-                            added_count += 1
-                st.session_state["clone_dest_multisel"] = cur_selected
-                st.toast(f"'{short_name}' 공항들을 목록에 추가하였습니다.")
-                st.rerun()
-
-        # 전체 공항 선택 옵션
-        all_choices = [c for c in shared.get_airport_choices() if not c.startswith("DIRECT")]
-        base_choice = shared.choice_from_code(base_w.destination)
-        avail_choices = [c for c in all_choices if c != base_choice and not c.startswith(base_w.origin)]
-
-        selected_dest_choices = st.multiselect(
-            "도착 공항 다중 선택 (여러 곳 선택 가능)",
-            options=avail_choices,
-            default=st.session_state.get("clone_dest_multisel", []),
-            key="clone_dest_multisel",
-            placeholder="추가할 공항 또는 도시명을 검색하여 선택하세요 (예: 나트랑, 방콕, 후쿠오카, 타이베이...)",
-        )
-
-        direct_input = st.text_input(
-            "목록에 없는 IATA 3자리 공항 코드가 있다면 쉼표(,)로 직접 입력 (선택)",
-            placeholder="예) CNX, USM",
-            key="clone_direct_dest",
-            help="쉼표로 구분하여 여러 공항 코드를 입력할 수 있습니다.",
-        )
-
-        dest_codes: list[str] = []
-        for ch in selected_dest_choices:
-            code = shared.code_from_choice(ch)
-            if code and code not in dest_codes and code != base_w.destination:
-                dest_codes.append(code)
-
-        if direct_input.strip():
-            for raw in direct_input.split(","):
-                c = raw.strip().upper()
-                if re.fullmatch(r"[A-Z]{3}", c) and c not in dest_codes and c != base_w.destination and c != base_w.origin:
-                    dest_codes.append(c)
-
-        # --------------------------------------------------------
-        # 2. 복제 옵션 설정
-        # --------------------------------------------------------
-        st.markdown("<div style='margin-top:16px;'></div>", unsafe_allow_html=True)
-        st.markdown("##### 2. 복제 옵션 설정")
-        ocol1, ocol2 = st.columns(2)
-
-        with ocol1:
-            price_mode = st.radio(
-                "목표가 적용 방식",
-                options=["기준 조건과 동일하게 유지", "목표가 없이 하락률/백분위만 적용", "새 목표가 일괄 지정"],
-                index=0 if base_w.target_price else 1,
-                key="clone_price_mode",
-            )
-            custom_target = 0.0
-            if price_mode == "새 목표가 일괄 지정":
-                custom_target = st.number_input(
-                    f"일괄 목표가 ({base_w.currency})",
-                    min_value=0.0,
-                    step=10000.0,
-                    value=float(base_w.target_price or 0.0),
-                    key="clone_custom_target",
-                )
-
-        with ocol2:
-            label_rule = st.radio(
-                "라벨(이름) 자동 생성 방식",
-                options=["도시명에 맞게 자동 스마트 치환 (추천)", "직접 접두사 지정", "도시명만 간결하게"],
-                index=0,
-                key="clone_label_rule",
-                help="스마트 치환: '추석 다낭' 기준이면 '추석 나트랑', '추석 방콕'으로 자동 변경됩니다.",
-            )
-            custom_prefix = ""
-            if label_rule == "직접 접두사 지정":
-                custom_prefix = st.text_input(
-                    "라벨 접두사",
-                    value=base_w.label or "여행",
-                    key="clone_custom_prefix",
-                )
-
-        # --------------------------------------------------------
-        # 3. 등록 예정 목록 및 일괄 등록
-        # --------------------------------------------------------
-        st.markdown("<div style='margin-top:16px;'></div>", unsafe_allow_html=True)
-        if dest_codes:
-            st.markdown(f"##### 3. 등록 예정 감시 조건 목록 ({len(dest_codes):,}건)")
-
-            candidates_to_add: list[shared.WatchCondition] = []
-            preview_rows = []
-
-            for dcode in dest_codes:
-                dinfo = shared.airport_info(dcode)
-                city_str = f"{dinfo['city']} {dinfo['flag']}"
-
-                if label_rule == "도시명에 맞게 자동 스마트 치환 (추천)":
-                    cloned_label = shared.suggest_cloned_label(base_w.label, base_w.origin, base_w.destination, dcode)
-                elif label_rule == "직접 접두사 지정":
-                    cloned_label = f"{custom_prefix.strip()} · {dinfo['city']}"
-                else:
-                    cloned_label = f"{dinfo['city']} 감시"
-
-                if price_mode == "기준 조건과 동일하게 유지":
-                    tp = base_w.target_price
-                elif price_mode == "목표가 없이 하락률/백분위만 적용":
-                    tp = None
-                else:
-                    tp = float(custom_target) if custom_target > 0 else None
-
-                dup = shared.find_duplicate_watch(
-                    registered,
-                    base_w.origin,
-                    dcode,
-                    base_w.depart_date,
-                    base_w.trip_type,
-                    base_w.return_date,
-                )
-
-                status = "✅ 등록 가능" if dup is None else f"⚠️ 이미 등록됨 ({shared.watch_code(dup)})"
-                price_display = f"{tp:,.0f} {base_w.currency}" if tp else "하락률 규칙만"
-
-                preview_rows.append({
-                    "노선": f"{base_w.origin} → {dcode}",
-                    "여행지": city_str,
-                    "라벨": cloned_label,
-                    "목표가": price_display,
-                    "상태": status,
-                    "valid": dup is None,
-                })
-
-                if dup is None:
-                    new_watch = shared.clone_watch_for_destination(
-                        base=base_w,
-                        new_dest=dcode,
-                        new_label=cloned_label,
-                        new_target_price=tp,
-                    )
-                    candidates_to_add.append(new_watch)
-
-            df_preview = pd.DataFrame([
-                {
-                    "노선": r["노선"],
-                    "여행지": r["여행지"],
-                    "라벨": r["라벨"],
-                    "목표가": r["목표가"],
-                    "상태": r["상태"],
-                }
-                for r in preview_rows
-            ])
-            st.dataframe(df_preview, use_container_width=True, hide_index=True)
-
-            valid_count = len(candidates_to_add)
-            skipped_count = len(dest_codes) - valid_count
-
-            if skipped_count > 0:
-                st.warning(f"선택한 {len(dest_codes)}곳 중 {skipped_count}곳은 이미 동일한 조건으로 등록되어 있어 자동으로 제외됩니다.")
-
-            b1, b2, _ = st.columns([2.2, 1.2, 2.6])
-            if b1.button(
-                f"선택한 {valid_count:,}개 공항에 같은 조건으로 일괄 등록",
-                type="primary",
-                use_container_width=True,
-                disabled=(valid_count == 0),
-                key="btn_execute_clone",
-            ):
-                if candidates_to_add:
-                    def _bulk_clone(dbase, _watches=tuple(candidates_to_add)):
-                        for w in _watches:
-                            dbase.add_watch(w)
-
-                    shared.edit_with_sync(
-                        _bulk_clone,
-                        f"feat: [{base_w.destination}] 기준 {len(candidates_to_add)}개 공항 감시 조건 일괄 복제 등록",
-                    )
-                    st.session_state.pop("clone_dest_multisel", None)
-                    st.session_state.pop("clone_direct_dest", None)
-                    st.toast(f"감시 조건 {len(candidates_to_add):,}건을 성공적으로 등록하였습니다!")
-                    st.success(
-                        f"🎉 **{len(candidates_to_add):,}건의 감시 조건이 성공적으로 추가되었습니다.** "
-                        f"GitHub Actions 크론이 자동으로 가격을 추적하며, [조건 관리](/watches)에서 확인할 수 있습니다."
-                    )
-                    st.rerun()
-
-            if b2.button("선택 비우기", use_container_width=True, key="btn_clear_clone"):
-                st.session_state.pop("clone_dest_multisel", None)
-                st.session_state.pop("clone_direct_dest", None)
-                st.rerun()
-
-        else:
-            st.info("👆 위에서 새로 추가할 여행지 공항을 1개 이상 선택해 주십시오. (위의 빠른 프리셋 버튼을 누르면 원클릭으로 채워집니다)")
-
-
-# ===========================================================================
-# 3. 상세 폼 직접 입력
-# ===========================================================================
-elif cur_mode == "📝 상세 직접 입력":
-    shared.section("상세 입력")
-    st.caption("항목별로 조건을 직접 지정하여 등록합니다. 여러 도착 공항을 함께 등록할 수도 있습니다.")
-
-    airport_choices = shared.get_airport_choices()
-
-    cur_origin_code = st.session_state.get("f_origin", "ICN")
-    cur_origin_choice = shared.choice_from_code(cur_origin_code)
-    origin_idx = airport_choices.index(cur_origin_choice) if cur_origin_choice in airport_choices else len(airport_choices) - 1
-
-    cur_dest_code = st.session_state.get("f_dest", "DAD")
-    cur_dest_choice = shared.choice_from_code(cur_dest_code)
-    dest_idx = airport_choices.index(cur_dest_choice) if cur_dest_choice in airport_choices else len(airport_choices) - 1
-
-    with st.form("register_form", border=True):
-        fcol1, fcol2 = st.columns(2)
-        label = fcol1.text_input("라벨 (구분용 이름)", key="f_label", placeholder="예) 골든위크 다낭")
-        currency = fcol2.selectbox("통화", shared.CURRENCIES, key="f_currency")
-
-        # 공항 선택
+        # 2) 출발 / 도착 공항 (DIRECT 선택 시 즉시 입력창 표시)
         acol1, acol2 = st.columns(2)
-        origin_sel = acol1.selectbox(
-            "출발 공항 (도시명 또는 공항 검색)",
-            airport_choices,
-            index=origin_idx,
-            key="f_origin_sel",
-            help="한글 도시명이나 IATA 3자리 코드로 검색하여 선택하세요.",
-        )
-        dest_sel = acol2.selectbox(
-            "도착 공항 (주 목적지)",
-            airport_choices,
-            index=dest_idx,
-            key="f_dest_sel",
-            help="한글 도시명이나 IATA 3자리 코드로 검색하여 선택하세요.",
-        )
+        origin_sel = acol1.selectbox("출발 공항", airport_choices, key="f_origin_sel")
+        dest_sel = acol2.selectbox("도착 공항 (주 목적지)", airport_choices, key="f_dest_sel")
 
         direct_orig = ""
         direct_dest = ""
         if origin_sel.startswith("DIRECT") or dest_sel.startswith("DIRECT"):
-            dcol1, dcol2 = st.columns(2)
+            dc1, dc2 = st.columns(2)
             if origin_sel.startswith("DIRECT"):
-                direct_orig = dcol1.text_input("출발 공항 IATA 3글자 직접 입력", value=cur_origin_code if cur_origin_choice == "DIRECT · 직접 입력" else "", key="f_orig_direct").upper().strip()
+                direct_orig = dc1.text_input(
+                    "출발 공항 IATA 3글자 직접 입력", key="f_orig_direct", placeholder="예) ICN"
+                ).upper().strip()
             if dest_sel.startswith("DIRECT"):
-                direct_dest = dcol2.text_input("도착 공항 IATA 3글자 직접 입력", value=cur_dest_code if cur_dest_choice == "DIRECT · 직접 입력" else "", key="f_dest_direct").upper().strip()
+                direct_dest = dc2.text_input(
+                    "도착 공항 IATA 3글자 직접 입력", key="f_dest_direct", placeholder="예) NRT"
+                ).upper().strip()
 
-        # 추가 도착 공항 (동일 일정 함께 등록)
-        extra_choices = [c for c in airport_choices if not c.startswith("DIRECT") and c != dest_sel and not c.startswith("ICN")]
+        resolved_origin = direct_orig if origin_sel.startswith("DIRECT") else shared.code_from_choice(origin_sel)
+        resolved_dest = direct_dest if dest_sel.startswith("DIRECT") else shared.code_from_choice(dest_sel)
+
+        extra_choices = [
+            c for c in airport_choices
+            if not c.startswith("DIRECT") and c != dest_sel and c != origin_sel
+        ]
+        # 현재 선택된 추가 공항 중 유효한 것만 유지
+        st.session_state["f_extra_dests"] = [
+            c for c in st.session_state.get("f_extra_dests", []) if c in extra_choices
+        ]
         extra_dests = st.multiselect(
-            "추가 도착 공항 (선택: 동일 일정으로 함께 등록할 다른 여행지가 있다면 선택)",
+            "추가 도착 공항 (선택 — 같은 일정으로 함께 등록할 여행지)",
             options=extra_choices,
             key="f_extra_dests",
-            help="선택한 공항들도 같은 일정과 조건으로 함께 일괄 등록됩니다.",
+            placeholder="예: 나트랑, 푸꾸옥 등 함께 감시할 공항 추가",
         )
 
-        fcol5, fcol6 = st.columns(2)
-        trip = fcol5.radio("여행 유형", ["편도", "왕복"], horizontal=True, key="f_trip",
-                           help="왕복이면 가는 날·오는 날 두 날짜로 검색하며 가격은 왕복 총액입니다.")
-        adults = fcol6.number_input("성인 인원", min_value=1, max_value=9, key="f_adults")
+        # 3) 일정 + 빠른 기간 선택 버튼
+        dcol1, dcol2, dcol3 = st.columns([1.5, 1.5, 1.0])
+        depart = dcol1.date_input("가는 날", min_value=today, key="f_depart")
+        if trip == "왕복":
+            if st.session_state["f_return"] <= depart:
+                st.session_state["f_return"] = depart + timedelta(days=3)
+            ret = dcol2.date_input("오는 날", min_value=depart + timedelta(days=1), key="f_return")
+        else:
+            ret = None
+            dcol2.text_input("오는 날", value="편도 (해당 없음)", disabled=True, key="f_return_disabled")
+        adults = dcol3.number_input("성인 인원", min_value=1, max_value=9, key="f_adults")
 
-        fcol7, fcol8 = st.columns(2)
-        depart = fcol7.date_input("가는 날", min_value=date.today(), key="f_depart")
-        ret = fcol8.date_input(
-            "오는 날 (왕복만)",
-            min_value=date.today() + timedelta(days=1),
-            key="f_return",
-            disabled=(trip == "편도"),
-        )
+        if trip == "왕복":
+            qcols = st.columns([1.2, 1, 1, 1, 1, 2.5], vertical_alignment="center")
+            qcols[0].markdown('<span style="font-size:12px;color:#64748b;font-weight:600;">기간 빠른 설정:</span>', unsafe_allow_html=True)
+            for qidx, (qlabel, nights) in enumerate((("2박 3일", 2), ("3박 4일", 3), ("4박 5일", 4), ("일주일", 7)), start=1):
+                if qcols[qidx].button(qlabel, key=f"qdur_{nights}", width="stretch"):
+                    st.session_state["f_return"] = depart + timedelta(days=nights)
+                    st.rerun()
 
-        tcol1, tcol2, tcol3 = st.columns(3)
-        dep_from_s = tcol1.selectbox(
-            "출발 시간 (이후 포함)", shared.HOUR_OPTIONS, key="f_depfrom",
-            help="이 시간부터 출발하는 항공편만 감시합니다. (예: 오후 8시 이후 → 20시)",
-        )
-        dep_to_s = tcol2.selectbox(
-            "출발 시간 (까지 포함)", shared.HOUR_OPTIONS, key="f_depto",
-            help="이 시간에 출발하는 항공편까지 포함합니다. 23시 선택 시 23:00~23:59도 포함됩니다.",
-        )
-        stops_s = tcol3.selectbox(
-            "경유 조건", shared.STOP_OPTIONS, key="f_stops",
-            help="직항만 감시하거나 1회 경유까지 허용할 수 있습니다.",
-        )
+        # 4) 시간대 · 경유 · 목표가
+        t1, t2, t3 = st.columns(3)
+        dep_from_s = t1.selectbox("출발 시간 (이후 포함)", shared.HOUR_OPTIONS, key="f_depfrom")
+        dep_to_s = t2.selectbox("출발 시간 (까지 포함)", shared.HOUR_OPTIONS, key="f_depto")
+        stops_s = t3.selectbox("경유 조건", shared.STOP_OPTIONS, key="f_stops")
 
-        rtcol1, rtcol2 = st.columns(2)
-        ret_from_s = rtcol1.selectbox(
-            "귀국 출발 시간 (이후 포함)", shared.HOUR_OPTIONS, key="f_retfrom",
-            disabled=(trip == "편도"),
-            help="왕복일 때 귀국편이 이 시간부터 출발하도록 필터링합니다. (예: 오후 귀국 → 12시)",
-        )
-        ret_to_s = rtcol2.selectbox(
-            "귀국 출발 시간 (까지 포함)", shared.HOUR_OPTIONS, key="f_retto",
-            disabled=(trip == "편도"),
-            help="예: 새벽 2시 이전 귀국 → 제한없음 ~ 02시",
-        )
+        if trip == "왕복":
+            rt1, rt2 = st.columns(2)
+            ret_from_s = rt1.selectbox("귀국 출발 시간 (이후 포함)", shared.HOUR_OPTIONS, key="f_retfrom")
+            ret_to_s = rt2.selectbox("귀국 출발 시간 (까지 포함)", shared.HOUR_OPTIONS, key="f_retto")
+        else:
+            ret_from_s, ret_to_s = "제한없음", "제한없음"
 
         target = st.number_input(
-            "목표가 (0 입력 시 하락률·백분위 규칙만 적용)",
+            f"목표가 ({currency}, 0 입력 시 하락률·백분위 규칙만 적용)",
             min_value=0.0,
             step=10000.0,
             key="f_target",
-            help="이 가격 이하로 내려가면 즉시 알림을 발송합니다.",
         )
 
-        with st.expander("고급 알림 규칙"):
-            acol1, acol2, acol3 = st.columns(3)
-            drop_pct = acol1.slider(
-                "첫 관측가 대비 하락률 (%)", 5, 50, 15, key="f_drop",
-                help="첫 확인 가격 대비 이만큼 내려가면 알림을 발송합니다.",
-            )
-            pctile = acol2.slider(
-                "하위 백분위 (%)", 1, 30, 10, key="f_pctile",
-                help="최근 30일 이력에서 이 백분위 안에 들면 알림을 발송합니다. (10회 이상 관측 후 적용)",
-            )
-            cooldown = acol3.slider(
-                "알림 쿨다운 (시간)", 1, 24, 6, key="f_cooldown",
-                help="같은 조건의 재알림 최소 간격입니다.",
+        with st.expander("고급 알림 규칙 (하락률 · 백분위 · 쿨다운)"):
+            g1, g2, g3 = st.columns(3)
+            drop_pct = g1.slider("첫 관측가 대비 하락률 (%)", 5, 50, key="f_drop")
+            pctile = g2.slider("하위 백분위 (%)", 1, 30, key="f_pctile")
+            cooldown = g3.slider("알림 쿨다운 (시간)", 1, 24, key="f_cooldown")
+
+        # 실시간 중복 확인 안내
+        _trip_v = "round" if trip == "왕복" else "one-way"
+        _ret_iso = ret.isoformat() if (trip == "왕복" and ret) else None
+        _dup = _find_same(resolved_origin, resolved_dest, depart.isoformat(), _trip_v, _ret_iso) if (resolved_origin and resolved_dest) else None
+        if _dup is not None:
+            st.warning(
+                f"동일한 노선·일정 조건이 이미 등록되어 있습니다: **{shared.watch_code(_dup)}** "
+                f"({_dup.label or _dup.route_label}). 다른 날짜나 도착지를 선택하거나 '조건 관리'에서 수정해 주세요."
             )
 
-        submitted = st.form_submit_button("감시 시작", type="primary", width="stretch")
+        do_check_manual = st.checkbox("등록 직후 현재 가격 1회 바로 조회", value=False, key="manual_check_after")
+        submitted = st.button("감시 조건 등록", type="primary", width="stretch", key="btn_manual_submit")
 
     if submitted:
-        origin = direct_orig if origin_sel.startswith("DIRECT") else shared.code_from_choice(origin_sel)
-        dest = direct_dest if dest_sel.startswith("DIRECT") else shared.code_from_choice(dest_sel)
-
         dep_from_v = shared.hour_value(dep_from_s)
         dep_to_v = shared.hour_value(dep_to_s)
         ret_from_v = shared.hour_value(ret_from_s)
         ret_to_v = shared.hour_value(ret_to_s)
-        errors = shared.validate_watch_input(origin, dest, trip, depart, ret,
-                                             dep_from_v, dep_to_v, ret_from_v, ret_to_v)
-        _trip_v = "round" if trip == "왕복" else "one-way"
-        _dup = _find_same(origin, dest, depart.isoformat(), _trip_v,
-                          ret.isoformat() if (trip == "왕복" and ret) else None)
+        errors = shared.validate_watch_input(
+            resolved_origin, resolved_dest, trip, depart, ret,
+            dep_from_v, dep_to_v, ret_from_v, ret_to_v,
+        )
         if _dup is not None:
-            errors.append(
-                f"같은 노선·날짜의 조건이 이미 있습니다: {shared.watch_code(_dup)} "
-                f"({_dup.label or _dup.route_label}). 조건 관리에서 수정하여 주십시오."
-            )
+            errors.append(f"같은 노선·날짜의 조건이 이미 있습니다 ({shared.watch_code(_dup)}).")
+
         if errors:
             for e in errors:
                 st.error(e)
         else:
             watches_to_add: list[shared.WatchCondition] = []
-
-            # 1) 주 조건 생성
+            dest_city = (shared.airport_info(resolved_dest).get("city") or resolved_dest).split("(")[0].strip()
+            auto_label = label.strip() or (
+                f"{dest_city} {depart.month}/{depart.day} ~ {ret.month}/{ret.day}"
+                if (trip == "왕복" and ret) else f"{dest_city} {depart.month}/{depart.day}"
+            )
             watch = shared.draft_to_watch({
-                "label": label.strip(),
-                "origin": origin,
-                "destination": dest,
-                "trip_type": "round" if trip == "왕복" else "one-way",
+                "label": auto_label,
+                "origin": resolved_origin,
+                "destination": resolved_dest,
+                "trip_type": _trip_v,
                 "depart_date": depart.isoformat(),
-                "return_date": ret.isoformat() if (trip == "왕복" and ret) else None,
+                "return_date": _ret_iso,
                 "adults": int(adults),
                 "currency": currency,
                 "target_price": float(target) if target > 0 else None,
@@ -696,29 +656,262 @@ elif cur_mode == "📝 상세 직접 입력":
             watch.cooldown_hours = float(cooldown)
             watches_to_add.append(watch)
 
-            # 2) 추가 도착 공항들도 복제 생성
+            skipped_extra: list[str] = []
             for ech in extra_dests:
                 ecode = shared.code_from_choice(ech)
-                if ecode and ecode != dest:
-                    edup = _find_same(origin, ecode, depart.isoformat(), _trip_v,
-                                      ret.isoformat() if (trip == "왕복" and ret) else None)
-                    if edup is None:
-                        c_watch = shared.clone_watch_for_destination(
-                            base=watch,
-                            new_dest=ecode,
-                        )
-                        watches_to_add.append(c_watch)
+                if ecode and ecode != resolved_dest:
+                    if _find_same(resolved_origin, ecode, depart.isoformat(), _trip_v, _ret_iso) is None:
+                        watches_to_add.append(shared.clone_watch_for_destination(base=watch, new_dest=ecode))
+                    else:
+                        skipped_extra.append(ecode)
 
-            def _bulk_add(d, _ws=tuple(watches_to_add)):
+            added_ids: list[int] = []
+
+            def _bulk_add(d, _ws=tuple(watches_to_add), _ids=added_ids):
+                _ids.clear()
                 for w in _ws:
-                    d.add_watch(w)
+                    _ids.append(d.add_watch(w))
 
-            shared.edit_with_sync(_bulk_add, f"feat: 감시 조건 {len(watches_to_add)}건 추가 [{watch.label or watch.route_label}]")
-            st.success(f"감시 조건 {len(watches_to_add):,}건을 성공적으로 등록하였습니다!")
-            st.info(
-                f"GitHub Actions가 {shared.CHECK_INTERVAL_TEXT}마다 가격을 확인합니다. "
-                "항공편 조회 페이지에서 즉시 조회도 가능합니다."
+            synced = shared.edit_with_sync(
+                _bulk_add,
+                f"feat: 감시 조건 {len(watches_to_add)}건 추가 [{watch.label or watch.route_label}]",
             )
-            for k in ("f_label", "f_origin", "f_dest", "f_target", "nl_drafts", "f_origin_choice", "f_dest_choice", "f_extra_dests"):
+            if do_check_manual and added_ids:
+                _check_newly_added(added_ids)
+
+            msg = f"감시 조건 {len(watches_to_add):,}건을 등록하였습니다. ({watch.label})"
+            if skipped_extra:
+                msg += f" (중복 제외: {', '.join(skipped_extra)})"
+            st.session_state["reg_flash"] = {"ok": synced, "msg": msg}
+            for k in ("f_label", "f_target", "f_extra_dests", "f_orig_direct", "f_dest_direct"):
                 st.session_state.pop(k, None)
             st.rerun()
+
+
+# ===========================================================================
+# 3. 기존 조건 복제 (다른 공항 / 새 날짜로 일괄 추가)
+# ===========================================================================
+elif cur_mode == REG_MODES[2]:
+    if not registered:
+        shared.render_empty_state(
+            title="복제할 기존 감시 조건이 없습니다",
+            desc="먼저 'AI 문장 등록' 또는 '상세 직접 입력'으로 첫 감시 조건을 등록해 주세요.",
+            icon="🛫",
+        )
+    else:
+        clone_id = st.session_state.pop("clone_watch_id", None) or st.session_state.get("selected_clone_watch_id")
+        sorted_watches = sorted(registered, key=lambda w: w.id or 0, reverse=True)
+        watch_map: dict[str, Any] = {}
+        default_idx = 0
+        for idx, w in enumerate(sorted_watches):
+            dest_info = shared.airport_info(w.destination)
+            exp_tag = " [만료]" if shared.is_expired(w) else ""
+            desc = (
+                f"[{shared.watch_code(w)}] {w.origin} → {w.destination} ({dest_info['city']} {dest_info['flag']}) | "
+                f"{shared.schedule_text(w)}{exp_tag} | {w.label or '라벨 없음'}"
+            )
+            watch_map[desc] = w
+            if clone_id and w.id == clone_id:
+                default_idx = idx
+
+        selected_desc = st.selectbox(
+            "복제할 기준 조건 선택",
+            options=list(watch_map.keys()),
+            index=default_idx,
+            key="clone_base_select",
+        )
+        base_w = watch_map[selected_desc]
+        prev_base_id = st.session_state.get("selected_clone_watch_id")
+        st.session_state["selected_clone_watch_id"] = base_w.id
+
+        # 기준 조건 일정 (만료된 조건이라면 새 미래 날짜를 기본 제안)
+        base_dep = shared.safe_date(base_w.depart_date) or (today + timedelta(days=14))
+        base_ret = shared.safe_date(base_w.return_date)
+        orig_dur = (base_ret - base_dep).days if (base_ret and base_ret > base_dep) else 3
+        base_expired = base_dep < today
+
+        if prev_base_id != base_w.id or "clone_dep_date" not in st.session_state:
+            new_dep_default = (today + timedelta(days=14)) if base_expired else base_dep
+            st.session_state["clone_dep_date"] = new_dep_default
+            st.session_state["clone_ret_date"] = new_dep_default + timedelta(days=orig_dur)
+
+        if base_expired:
+            st.warning(
+                f"선택한 기준 조건({base_w.depart_date})은 출발일이 이미 지났습니다. "
+                "아래에서 새로운 여행 날짜를 확인·조정해 복제해 주세요."
+            )
+
+        with st.container(border=True):
+            st.markdown("##### 1. 일정 확인 (필요 시 날짜 변경)")
+            dc1, dc2 = st.columns(2)
+            clone_dep = dc1.date_input("가는 날", min_value=today, key="clone_dep_date")
+            if base_w.trip_type == "round":
+                if st.session_state["clone_ret_date"] <= clone_dep:
+                    st.session_state["clone_ret_date"] = clone_dep + timedelta(days=orig_dur)
+                clone_ret = dc2.date_input("오는 날", min_value=clone_dep + timedelta(days=1), key="clone_ret_date")
+            else:
+                clone_ret = None
+                dc2.text_input("오는 날", value="편도", disabled=True, key="clone_ret_dis")
+
+            st.markdown("<div style='height:8px;'></div>", unsafe_allow_html=True)
+            st.markdown("##### 2. 추가할 도착 공항 선택")
+            st.caption("원클릭 권역 프리셋을 누르면 아래 선택 목록에 공항들이 즉시 추가됩니다.")
+
+            presets = shared.get_popular_region_presets()
+            pr_cols = st.columns(4)
+            all_choices = [c for c in shared.get_airport_choices() if not c.startswith("DIRECT")]
+            avail_choices = [c for c in all_choices if not c.startswith(base_w.origin)]
+
+            st.session_state.setdefault("clone_dest_multisel", [])
+            # 유효 옵션만 보존
+            st.session_state["clone_dest_multisel"] = [
+                c for c in st.session_state["clone_dest_multisel"] if c in avail_choices
+            ]
+
+            for pidx, (pname, pcodes) in enumerate(presets.items()):
+                short_name = pname.split(" (")[0]
+                if pr_cols[pidx % 4].button(short_name, key=f"preset_btn_{pidx}", width="stretch"):
+                    cur_sel = list(st.session_state.get("clone_dest_multisel", []))
+                    for c in pcodes:
+                        ch = shared.choice_from_code(c)
+                        if ch in avail_choices and ch not in cur_sel:
+                            cur_sel.append(ch)
+                    st.session_state["clone_dest_multisel"] = cur_sel
+                    st.rerun()
+
+            selected_dest_choices = st.multiselect(
+                "도착 공항 다중 선택",
+                options=avail_choices,
+                key="clone_dest_multisel",
+                placeholder="나트랑, 방콕, 후쿠오카, 도쿄 등 검색하여 선택...",
+            )
+
+            direct_input = st.text_input(
+                "목록에 없는 IATA 3자리 코드 직접 입력 (선택, 쉼표 구분)",
+                placeholder="예) CNX, USM",
+                key="clone_direct_dest",
+            )
+
+            dest_codes: list[str] = []
+            for ch in selected_dest_choices:
+                code = shared.code_from_choice(ch)
+                if code and code not in dest_codes and code != base_w.origin:
+                    dest_codes.append(code)
+            if direct_input.strip():
+                for raw in direct_input.split(","):
+                    c = raw.strip().upper()
+                    if re.fullmatch(r"[A-Z]{3}", c) and c not in dest_codes and c != base_w.origin:
+                        dest_codes.append(c)
+
+            st.markdown("<div style='height:8px;'></div>", unsafe_allow_html=True)
+            st.markdown("##### 3. 목표가 · 라벨 옵션")
+            oc1, oc2 = st.columns(2)
+            with oc1:
+                price_mode = st.radio(
+                    "목표가 적용 방식",
+                    options=["기준 조건과 동일", "목표가 미설정", "새 목표가 지정"],
+                    index=0 if base_w.target_price else 1,
+                    horizontal=True,
+                    key="clone_price_mode",
+                )
+                custom_target = 0.0
+                if price_mode == "새 목표가 지정":
+                    custom_target = st.number_input(
+                        f"일괄 목표가 ({base_w.currency})",
+                        min_value=0.0, step=10000.0,
+                        value=float(base_w.target_price or 0.0),
+                        key="clone_custom_target",
+                    )
+            with oc2:
+                label_rule = st.radio(
+                    "라벨 생성 방식",
+                    options=["도시명 자동 치환", "도시명 + 날짜", "접두사 지정"],
+                    index=1 if base_expired else 0,
+                    horizontal=True,
+                    key="clone_label_rule",
+                )
+                custom_prefix = ""
+                if label_rule == "접두사 지정":
+                    custom_prefix = st.text_input("라벨 접두사", value=base_w.label or "여행", key="clone_custom_prefix")
+
+        if dest_codes:
+            dep_iso = clone_dep.isoformat()
+            ret_iso = clone_ret.isoformat() if (base_w.trip_type == "round" and clone_ret) else None
+
+            candidates_to_add: list[shared.WatchCondition] = []
+            preview_rows = []
+            for dcode in dest_codes:
+                dinfo = shared.airport_info(dcode)
+                city_clean = (dinfo["city"] or dcode).split("(")[0].strip()
+
+                if label_rule == "도시명 자동 치환":
+                    cloned_label = shared.suggest_cloned_label(base_w.label, base_w.origin, base_w.destination, dcode)
+                elif label_rule == "도시명 + 날짜":
+                    cloned_label = (
+                        f"{city_clean} {clone_dep.month}/{clone_dep.day} ~ {clone_ret.month}/{clone_ret.day}"
+                        if clone_ret else f"{city_clean} {clone_dep.month}/{clone_dep.day}"
+                    )
+                else:
+                    cloned_label = f"{custom_prefix.strip()} · {city_clean}"
+
+                if price_mode == "기준 조건과 동일":
+                    tp = base_w.target_price
+                elif price_mode == "목표가 미설정":
+                    tp = None
+                else:
+                    tp = float(custom_target) if custom_target > 0 else None
+
+                dup = _find_same(base_w.origin, dcode, dep_iso, base_w.trip_type, ret_iso)
+                status = "✅ 등록 가능" if dup is None else f"⚠️ 이미 등록됨 ({shared.watch_code(dup)})"
+                preview_rows.append({
+                    "노선": f"{base_w.origin} → {dcode}",
+                    "여행지": f"{dinfo['city']} {dinfo['flag']}",
+                    "일정": f"{dep_iso} ~ {ret_iso}" if ret_iso else dep_iso,
+                    "라벨": cloned_label,
+                    "목표가": f"{tp:,.0f} {base_w.currency}" if tp else "하락률 규칙만",
+                    "상태": status,
+                })
+                if dup is None:
+                    candidates_to_add.append(
+                        shared.clone_watch_for_destination(
+                            base=base_w,
+                            new_dest=dcode,
+                            new_label=cloned_label,
+                            new_target_price=tp,
+                            new_depart_date=dep_iso,
+                            new_return_date=ret_iso,
+                        )
+                    )
+
+            st.dataframe(pd.DataFrame(preview_rows), width="stretch", hide_index=True)
+
+            b1, b2, _ = st.columns([2.2, 1.2, 2.6])
+            if b1.button(
+                f"선택한 {len(candidates_to_add):,}건 일괄 등록",
+                type="primary",
+                width="stretch",
+                disabled=(len(candidates_to_add) == 0),
+                key="btn_execute_clone",
+            ):
+                def _bulk_clone(dbase, _ws=tuple(candidates_to_add)):
+                    for w in _ws:
+                        dbase.add_watch(w)
+
+                synced = shared.edit_with_sync(
+                    _bulk_clone,
+                    f"feat: [{base_w.destination}] 기준 {len(candidates_to_add)}개 공항 감시 조건 일괄 복제",
+                )
+                st.session_state.pop("clone_dest_multisel", None)
+                st.session_state.pop("clone_direct_dest", None)
+                st.session_state["reg_flash"] = {
+                    "ok": synced,
+                    "msg": f"감시 조건 {len(candidates_to_add):,}건을 복제 등록하였습니다.",
+                }
+                st.rerun()
+
+            if b2.button("선택 비우기", width="stretch", key="btn_clear_clone"):
+                st.session_state.pop("clone_dest_multisel", None)
+                st.session_state.pop("clone_direct_dest", None)
+                st.rerun()
+        else:
+            st.info("위에서 추가할 도착 공항을 1개 이상 선택하거나 권역 프리셋 버튼을 눌러 주세요.")

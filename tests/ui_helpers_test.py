@@ -150,6 +150,19 @@ def main() -> int:
     check("다른 목적지는 미중복",
           shared.find_duplicate_watch([base_w], "ICN", "CXR", "2026-10-03", "round", "2026-10-07") is None, True)
 
+    # 만료 판별 & 날짜 변경 복제 & Keep-Alive URL 파서
+    check("과거 출발일 만료 판별", shared.is_expired(base_w, ref_today=date(2026, 12, 2)), True)
+    check("미래 출발일 정상 판별", shared.is_expired(base_w, ref_today=date(2026, 9, 1)), False)
+    cloned_new_dt = shared.clone_watch_for_destination(
+        base_w, "BKK", new_depart_date="2027-02-01", new_return_date="2027-02-05"
+    )
+    check("날짜 변경 복제", (cloned_new_dt.depart_date, cloned_new_dt.return_date), ("2027-02-01", "2027-02-05"))
+
+    from tools.keep_alive import parse_urls
+    check("Keep-Alive 다중 URL 파싱",
+          parse_urls(["https://a.streamlit.app, https://b.streamlit.app\nhttps://a.streamlit.app"]),
+          ["https://a.streamlit.app", "https://b.streamlit.app"])
+
     print()
     if failed:
         print(f"실패 {failed}건 / 전체 {passed + failed}건")

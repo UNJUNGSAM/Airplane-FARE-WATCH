@@ -1,13 +1,14 @@
 """가격 추이 페이지 - 최근 30일 최저가 이력과 판정 규칙."""
 from __future__ import annotations
 
+import html
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 HERE = Path(__file__).resolve().parent.parent
 for _p in (str(HERE), str(ROOT)):
-    while _p in sys.path:  # 루트가 항상 앞서도록 재정렬
+    while _p in sys.path:
         sys.path.remove(_p)
     sys.path.insert(0, _p)
 
@@ -15,14 +16,9 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
-import importlib
 import shared
-try:
-    importlib.reload(shared)
-except Exception:
-    pass
 
-_NEEDS_SHARED = "2026-10-02.01"
+_NEEDS_SHARED = "2026-12-02.01"
 if getattr(shared, "SHARED_REVISION", "") < _NEEDS_SHARED:
     st.error(
         "**배포된 새 코드가 아직 적용되지 않았습니다.** "
@@ -51,46 +47,52 @@ if not watches:
     )
     st.stop()
 
+# 항공편 조회 / 대시보드에서 특정 조건으로 넘어온 경우 상단에 우선 표시
+focus_id = st.session_state.pop("chart_watch_id", None)
+_watch_param = st.query_params.get("watch")
+if _watch_param:
+    try:
+        focus_id = int(_watch_param)
+    except (TypeError, ValueError):
+        pass
+    try:
+        del st.query_params["watch"]
+    except KeyError:
+        pass
+
 countries = sorted({shared.airport_info(w.destination)["country"] for w in watches})
 
 shared.page_header(
     eyebrow="Price history",
     title="가격 추이",
-    desc="등록된 모든 감시 조건의 가격 변동 추이와 목표가를 한눈에 확인합니다.",
+    desc="등록된 감시 조건의 가격 변동 추이와 목표가 기준선을 한눈에 확인합니다.",
     meta_label="등록 조건",
     meta_value=f"{len(watches):,}건",
 )
 
 with shared.util_bar():
-    # 30일은 기본 조회 기간이라 요약에서는 '설정 안 함'으로 본다
-    with shared.filter_box("trend_search", "trend_country", "trend_period",
-                           neutral=("전체", "30일")):
-        u1, u2, u3 = st.columns([2.5, 1.8, 2.4], vertical_alignment="bottom")
-        sel_search = u1.text_input("검색", placeholder="도시명, 공항, 라벨...", key="trend_search")
-        sel_country = u2.selectbox("국가", ["전체"] + countries, key="trend_country")
-        sel_period = u3.radio("조회 기간", ["7일", "14일", "30일", "전체"], index=2,
-                              horizontal=True, key="trend_period")
-
-    st.markdown(
-        '<div style="font-size:12.5px;color:#6c7585;padding:2px 0 4px;">'
-        '점선은 설정한 목표가를 나타냅니다.</div>',
-        unsafe_allow_html=True,
-    )
+    u1, u2, u3 = st.columns([2.3, 1.5, 2.2], vertical_alignment="bottom")
+    sel_search = u1.text_input("검색", placeholder="도시명, 공항, 라벨...", key="trend_search")
+    sel_country = u2.selectbox("국가", ["전체"] + countries, key="trend_country")
+    sel_period = u3.radio("조회 기간", ["7일", "14일", "30일", "전체"], index=2,
+                          horizontal=True, key="trend_period")
 
 period_days = {"7일": 7, "14일": 14, "30일": 30, "전체": 9999}.get(sel_period, 30)
-
-# 검색·국가 필터는 shared.watch_matches 로 일원화 (페이지별 복사본 제거)
 shown_watches = [w for w in watches if shared.watch_matches(w, sel_search, sel_country)]
+if focus_id is not None:
+    shown_watches.sort(key=lambda w: (0 if w.id == focus_id else 1, 0 if w.active else 1, w.id or 0))
+else:
+    shown_watches.sort(key=lambda w: (0 if w.active else 1, w.id or 0))
 
 if not shown_watches:
     st.info("선택한 필터 조건에 일치하는 감시 조건이 없습니다.")
     st.stop()
 
-INK3, LINE, BLUE, NAVY = "#6c7585", "#dde2e9", "#1380b8", "#243050"
+INK3, LINE, BLUE, NAVY = "#64748b", "#e2e8f0", "#0284c7", "#0f2942"
 MONO = "IBM Plex Mono, Consolas, monospace"
 
 
-def _render_trend_card(w):
+def _render_trend_card(w, highlighted: bool = False):
     hist = db.get_history(w.id, days=period_days)
     stats = db.price_stats(w.id, days=period_days, percentile=w.percentile, history=hist)
     deal = shared.deal_status(stats, hist)
@@ -99,18 +101,19 @@ def _render_trend_card(w):
 
     dest_info = shared.airport_info(w.destination)
     flag = dest_info.get("flag") or "✈️"
+    focus_badge = ' <span class="ap-badge navy">선택한 조건</span>' if highlighted else ""
 
-    with st.container(key=f"trend_card_{w.id}"):
-        # 상단 타이틀 바
+    with st.container(border=True):
         h1, h2 = st.columns([3.5, 1.5], vertical_alignment="center")
         with h1:
             st.markdown(
-                f'<div style="font-size:16.5px;font-weight:700;color:#131b30;margin-bottom:4px;">'
-                f'<span style="font-size:16px;margin-right:2px;">{flag}</span> '
-                f'<span class="mono" style="color:#1380b8;">{shared.watch_code(w)}</span> · '
-                f'{w.origin} → {w.destination} · {shared.route_title(w)} '
-                f'<span style="font-size:13px;color:#6c7585;font-weight:500;">({shared.schedule_text(w)})</span> '
-                f'{shared.deal_badge_html(deal)}'
+                f'<div style="font-size:16px;font-weight:700;color:#0f172a;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">'
+                f'<span>{flag}</span>'
+                f'<span class="mono" style="color:#0284c7;font-size:13px;">{shared.watch_code(w)}</span>'
+                f'<span class="mono">{html.escape(w.origin)} → {html.escape(w.destination)}</span>'
+                f'<span>{html.escape(shared.route_title(w))}</span>'
+                f'<span style="font-size:12.5px;color:#64748b;font-weight:500;">({shared.schedule_text(w)})</span>'
+                f'{shared.deal_badge_html(deal)}{focus_badge}'
                 f'</div>',
                 unsafe_allow_html=True,
             )
@@ -118,6 +121,7 @@ def _render_trend_card(w):
             st.markdown(
                 f'<div style="display:flex;gap:10px;justify-content:flex-end;align-items:center;">'
                 f'<a class="ap-link" href="{search_url}" target="_blank" rel="noopener">구글 항공권 ↗</a>'
+                f'<span style="color:#cbd5e1;">·</span>'
                 f'<a class="ap-link" href="{sky_url}" target="_blank" rel="noopener">스카이스캐너 ↗</a>'
                 f'</div>',
                 unsafe_allow_html=True,
@@ -125,8 +129,8 @@ def _render_trend_card(w):
 
         if not hist:
             st.markdown(
-                '<div class="ap-panel" style="padding:18px 16px;color:#6c7585;font-size:13px;">'
-                '아직 가격 데이터가 충분하지 않습니다. 대시보드에서 <b>지금 다시 조회</b>를 누르시면 즉시 기록됩니다.</div>',
+                '<div style="padding:14px 4px;color:#64748b;font-size:13px;">'
+                '아직 가격 데이터가 충분하지 않습니다. 항공편 조회 또는 대시보드에서 <b>지금 조회</b>를 누르시면 즉시 기록됩니다.</div>',
                 unsafe_allow_html=True,
             )
             return
@@ -144,7 +148,7 @@ def _render_trend_card(w):
         )
         layers = [
             base.mark_area(color=BLUE, opacity=0.08),
-            base.mark_line(color=BLUE, strokeWidth=2, interpolate="monotone"),
+            base.mark_line(color=BLUE, strokeWidth=2.2, interpolate="monotone"),
         ]
         if w.target_price:
             tdf = pd.DataFrame({"목표가": [float(w.target_price)]})
@@ -154,7 +158,7 @@ def _render_trend_card(w):
             )
         last_df = df.tail(1)
         layers += [
-            alt.Chart(last_df).mark_point(size=100, color=NAVY, filled=True, opacity=1)
+            alt.Chart(last_df).mark_point(size=90, color=NAVY, filled=True, opacity=1)
             .encode(x="시각:T", y="최저가:Q",
                     tooltip=[alt.Tooltip("시각:T", format="%Y-%m-%d %H:%M"),
                              alt.Tooltip("최저가:Q", format=",.0f")]),
@@ -165,7 +169,7 @@ def _render_trend_card(w):
 
         chart = (
             alt.layer(*layers)
-            .properties(height=240, width="container")
+            .properties(height=230, width="container")
             .configure_view(strokeWidth=0)
             .configure_axis(labelFont=MONO, labelColor=INK3, labelFontSize=11,
                             domainColor=LINE, tickColor=LINE)
@@ -173,7 +177,7 @@ def _render_trend_card(w):
 
         chart_col, rule_col = st.columns([2.5, 1.0], gap="medium")
         with chart_col:
-            st.altair_chart(chart, use_container_width=True)
+            st.altair_chart(chart, width="stretch")
 
         with rule_col:
             disc_first = deal.get("discount_first") or 0
@@ -206,7 +210,7 @@ def _render_trend_card(w):
              bool(w.target_price)),
         ]
         st.markdown(
-            '<div class="ap-panel" style="margin-top:6px;margin-bottom:24px;"><div class="ap-figures">'
+            '<div class="ap-panel" style="margin-top:8px;margin-bottom:0;"><div class="ap-figures">'
             + "".join(
                 f'<div class="ap-figure"><div class="k">{k}</div>'
                 f'<div class="v">{v}'
@@ -220,5 +224,4 @@ def _render_trend_card(w):
 
 
 for w in shown_watches:
-    _render_trend_card(w)
-
+    _render_trend_card(w, highlighted=(focus_id is not None and w.id == focus_id))

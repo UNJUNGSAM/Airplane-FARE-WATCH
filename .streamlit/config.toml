@@ -2,3 +2,9 @@
 # 주소: /app/static/<파일 경로>
 [server]
 enableStaticServing = true
+
+[theme]
+primaryColor = "#0f2942"
+backgroundColor = "#f6f8fb"
+secondaryBackgroundColor = "#f1f5f9"
+textColor = "#0f172a"

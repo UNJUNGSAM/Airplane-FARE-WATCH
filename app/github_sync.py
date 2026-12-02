@@ -59,6 +59,21 @@ def fetch_remote_db() -> RemoteDB:
         return RemoteDB(None, None)
 
 
+def fetch_remote_db_strict() -> RemoteDB:
+    """원격 flights.db를 가져오되, 404가 아닌 네트워크/인증 오류는 예외를 그대로 올린다."""
+    if not ready():
+        return RemoteDB(None, None)
+    try:
+        contents = _repo().get_contents(DB_REMOTE_PATH, ref=config.GITHUB_BRANCH)
+        return RemoteDB(base64.b64decode(contents.content), contents.sha)
+    except Exception as exc:  # noqa: BLE001
+        msg = str(exc)
+        if "404" in msg or "Not Found" in msg:
+            logger.info("원격 DB가 아직 없습니다 (첫 커밋 시 생성됩니다).")
+            return RemoteDB(None, None)
+        raise
+
+
 def commit_db_bytes(data: bytes, message: str, expected_sha: str | None = None) -> bool:
     """flights.db 를 원격 저장소에 커밋. 성공 시 True.
 
