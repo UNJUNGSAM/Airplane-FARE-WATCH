@@ -20,7 +20,7 @@ import streamlit as st
 
 import shared
 
-_NEEDS_SHARED = "2026-12-02.01"
+_NEEDS_SHARED = "2026-12-02.03"
 if getattr(shared, "SHARED_REVISION", "") < _NEEDS_SHARED:
     st.error(
         "**배포된 새 코드가 아직 적용되지 않았습니다.** "
@@ -81,15 +81,20 @@ shared.page_header(
     attached=False,
 )
 
-# 직전 등록 결과 플래시 배너 (rerun 후에도 유지)
-reg_flash = st.session_state.pop("reg_flash", None)
+# 직전 등록 결과 플래시 배너 (버튼 클릭이 정상 동작하도록 클릭/닫기 시에만 제거)
+reg_flash = st.session_state.get("reg_flash")
 if reg_flash:
     (st.success if reg_flash.get("ok", True) else st.warning)(reg_flash["msg"])
-    fc1, fc2, _ = st.columns([1.2, 1.2, 3.6])
-    if fc1.button("대시보드 보기", key="flash_goto_home", width="stretch"):
+    fc1, fc2, fc3, _ = st.columns([1.2, 1.2, 0.7, 2.9])
+    if fc1.button("대시보드 보기", key="flash_goto_home", type="primary", width="stretch"):
+        st.session_state.pop("reg_flash", None)
         st.switch_page("app.py")
     if fc2.button("조건 관리 보기", key="flash_goto_watches", width="stretch"):
+        st.session_state.pop("reg_flash", None)
         st.switch_page("pages/4_watches.py")
+    if fc3.button("닫기", key="flash_dismiss", width="stretch"):
+        st.session_state.pop("reg_flash", None)
+        st.rerun()
 
 # ---------------------------------------------------------------------------
 # 등록 모드 전환 세그먼트
@@ -204,6 +209,7 @@ if cur_mode == REG_MODES[0]:
         )
 
     if analyze_clicked:
+        st.session_state.pop("reg_flash", None)
         if not (nl_text or "").strip():
             st.warning("분석할 문장을 먼저 입력하여 주십시오.")
         else:
@@ -215,7 +221,7 @@ if cur_mode == REG_MODES[0]:
                     try:
                         drafts = shared.get_gemini().parse_watch_query(nl_text)
                     except Exception as exc:  # noqa: BLE001
-                        err_detail = str(exc)
+                        err_detail = shared.summarize_gemini_error(exc)
                         source = "fallback"
             else:
                 source = "fallback"
@@ -450,16 +456,16 @@ if cur_mode == REG_MODES[0]:
                         _ids.append(dbase.add_watch(shared.draft_to_watch(it)))
 
                 synced = shared.edit_with_sync(_bulk, f"feat: AI 문장으로 감시 조건 {len(fresh)}건 추가")
-                if do_check_nl and added_ids:
+                if synced and do_check_nl and added_ids:
                     _check_newly_added(added_ids)
 
-            st.session_state.pop("nl_drafts", None)
-            if fresh:
+            if fresh and synced:
+                st.session_state.pop("nl_drafts", None)
                 msg = f"감시 조건 {len(fresh):,}건을 등록하였습니다."
                 if skipped:
                     msg += f" (중복 제외: {', '.join(skipped)})"
-                st.session_state["reg_flash"] = {"ok": synced, "msg": msg}
-            else:
+                st.session_state["reg_flash"] = {"ok": True, "msg": msg}
+            elif not fresh:
                 st.session_state["reg_flash"] = {
                     "ok": False,
                     "msg": f"선택한 조건이 모두 이미 등록되어 있습니다. ({', '.join(skipped)})",
@@ -477,6 +483,10 @@ if cur_mode == REG_MODES[0]:
 elif cur_mode == REG_MODES[1]:
     airport_choices = shared.get_airport_choices()
 
+    if st.session_state.pop("_reset_manual_form", False):
+        for k in ("f_label", "f_target", "f_extra_dests", "f_orig_direct", "f_dest_direct"):
+            st.session_state.pop(k, None)
+
     # 기본값 안전 초기화 (왕복 기본, 과거 날짜 자동 보정)
     st.session_state.setdefault("f_label", "")
     st.session_state.setdefault("f_currency", "KRW")
@@ -488,9 +498,9 @@ elif cur_mode == REG_MODES[1]:
     st.session_state.setdefault("f_trip", "왕복")
     st.session_state.setdefault("f_adults", 1)
 
-    if "f_depart" not in st.session_state or st.session_state["f_depart"] < today:
+    if "f_depart" not in st.session_state or not isinstance(st.session_state["f_depart"], date) or st.session_state["f_depart"] < today:
         st.session_state["f_depart"] = today + timedelta(days=14)
-    if "f_return" not in st.session_state or st.session_state["f_return"] <= st.session_state["f_depart"]:
+    if "f_return" not in st.session_state or not isinstance(st.session_state["f_return"], date) or st.session_state["f_return"] <= st.session_state["f_depart"]:
         st.session_state["f_return"] = st.session_state["f_depart"] + timedelta(days=3)
 
     st.session_state.setdefault("f_depfrom", "제한없음")
@@ -502,6 +512,11 @@ elif cur_mode == REG_MODES[1]:
     st.session_state.setdefault("f_drop", 15)
     st.session_state.setdefault("f_pctile", 10)
     st.session_state.setdefault("f_cooldown", 6)
+
+    def _apply_duration(nights: int) -> None:
+        dep_cur = st.session_state.get("f_depart")
+        base_d = dep_cur if isinstance(dep_cur, date) else (today + timedelta(days=14))
+        st.session_state["f_return"] = base_d + timedelta(days=nights)
 
     with st.container(border=True):
         st.markdown(
@@ -570,9 +585,10 @@ elif cur_mode == REG_MODES[1]:
             qcols = st.columns([1.2, 1, 1, 1, 1, 2.5], vertical_alignment="center")
             qcols[0].markdown('<span style="font-size:12px;color:#64748b;font-weight:600;">기간 빠른 설정:</span>', unsafe_allow_html=True)
             for qidx, (qlabel, nights) in enumerate((("2박 3일", 2), ("3박 4일", 3), ("4박 5일", 4), ("일주일", 7)), start=1):
-                if qcols[qidx].button(qlabel, key=f"qdur_{nights}", width="stretch"):
-                    st.session_state["f_return"] = depart + timedelta(days=nights)
-                    st.rerun()
+                qcols[qidx].button(
+                    qlabel, key=f"qdur_{nights}", width="stretch",
+                    on_click=_apply_duration, args=(nights,),
+                )
 
         # 4) 시간대 · 경유 · 목표가
         t1, t2, t3 = st.columns(3)
@@ -676,15 +692,14 @@ elif cur_mode == REG_MODES[1]:
                 _bulk_add,
                 f"feat: 감시 조건 {len(watches_to_add)}건 추가 [{watch.label or watch.route_label}]",
             )
-            if do_check_manual and added_ids:
-                _check_newly_added(added_ids)
-
-            msg = f"감시 조건 {len(watches_to_add):,}건을 등록하였습니다. ({watch.label})"
-            if skipped_extra:
-                msg += f" (중복 제외: {', '.join(skipped_extra)})"
-            st.session_state["reg_flash"] = {"ok": synced, "msg": msg}
-            for k in ("f_label", "f_target", "f_extra_dests", "f_orig_direct", "f_dest_direct"):
-                st.session_state.pop(k, None)
+            if synced:
+                if do_check_manual and added_ids:
+                    _check_newly_added(added_ids)
+                msg = f"감시 조건 {len(watches_to_add):,}건을 등록하였습니다. ({watch.label})"
+                if skipped_extra:
+                    msg += f" (중복 제외: {', '.join(skipped_extra)})"
+                st.session_state["reg_flash"] = {"ok": True, "msg": msg}
+                st.session_state["_reset_manual_form"] = True
             st.rerun()
 
 
@@ -761,6 +776,10 @@ elif cur_mode == REG_MODES[2]:
             pr_cols = st.columns(4)
             all_choices = [c for c in shared.get_airport_choices() if not c.startswith("DIRECT")]
             avail_choices = [c for c in all_choices if not c.startswith(base_w.origin)]
+
+            if st.session_state.pop("_reset_clone_sel", False):
+                st.session_state["clone_dest_multisel"] = []
+                st.session_state["clone_direct_dest"] = ""
 
             st.session_state.setdefault("clone_dest_multisel", [])
             # 유효 옵션만 보존
@@ -901,17 +920,16 @@ elif cur_mode == REG_MODES[2]:
                     _bulk_clone,
                     f"feat: [{base_w.destination}] 기준 {len(candidates_to_add)}개 공항 감시 조건 일괄 복제",
                 )
-                st.session_state.pop("clone_dest_multisel", None)
-                st.session_state.pop("clone_direct_dest", None)
-                st.session_state["reg_flash"] = {
-                    "ok": synced,
-                    "msg": f"감시 조건 {len(candidates_to_add):,}건을 복제 등록하였습니다.",
-                }
+                if synced:
+                    st.session_state["_reset_clone_sel"] = True
+                    st.session_state["reg_flash"] = {
+                        "ok": True,
+                        "msg": f"감시 조건 {len(candidates_to_add):,}건을 복제 등록하였습니다.",
+                    }
                 st.rerun()
 
             if b2.button("선택 비우기", width="stretch", key="btn_clear_clone"):
-                st.session_state.pop("clone_dest_multisel", None)
-                st.session_state.pop("clone_direct_dest", None)
+                st.session_state["_reset_clone_sel"] = True
                 st.rerun()
         else:
             st.info("위에서 추가할 도착 공항을 1개 이상 선택하거나 권역 프리셋 버튼을 눌러 주세요.")

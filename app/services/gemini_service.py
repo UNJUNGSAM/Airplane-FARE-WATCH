@@ -32,14 +32,17 @@ FALLBACK_MODELS = [
     "gemini-2.5-flash",
     "gemini-2.5-flash-lite",
     "gemini-3-flash-preview",
+    "gemini-flash-latest",
     "gemini-3.6-flash",
     "gemini-3.5-flash",
-    "gemini-flash-latest",
 ]
 
+# 무료 티어에서 504 DEADLINE_EXCEEDED가 잦은 느린 기본 모델
+_SLOW_DEFAULT_MODELS = {"gemini-3.6-flash", "gemini-3.5-flash"}
+
 _MAX_ATTEMPTS_PER_MODEL = 2
-REQUEST_TIMEOUT_MS = 25_000
-MAX_TOTAL_SECONDS = 45.0
+REQUEST_TIMEOUT_MS = 12_000
+MAX_TOTAL_SECONDS = 32.0
 
 _API_BASE = "https://generativelanguage.googleapis.com/v1beta"
 _MODEL_LIST_CACHE: dict[str, tuple[float, list[str]]] = {}
@@ -89,16 +92,37 @@ _WEEKDAY_KO = ("월", "화", "수", "목", "금", "토", "일")
 
 
 def _is_retryable(exc: Exception) -> bool:
-    """503 혼잡 / 429 할당량 / 타임아웃 등 재시도 가능 오류 판별."""
+    """503 혼잡 / 429 할당량 등 짧은 백오프로 회복 가능한 오류만 동일 모델 재시도.
+
+    504 DEADLINE_EXCEEDED · TIMEOUT 은 해당 모델이 이미 응답 지연 상태이므로
+    같은 모델을 다시 기다리지 않고 즉시 다음 모델로 전환한다.
+    """
     s = str(exc).upper()
+    if any(k in s for k in ("504", "DEADLINE", "TIMEOUT", "TIMED OUT")):
+        return False
     return any(k in s for k in ("503", "429", "UNAVAILABLE", "RESOURCE_EXHAUSTED",
-                                "OVERLOADED", "HIGH DEMAND", "DEADLINE", "TIMEOUT"))
+                                "OVERLOADED", "HIGH DEMAND"))
 
 
 def _is_auth_error(exc: Exception) -> bool:
     """API 키 오류 등 재시도해도 무의미한 오류 판별."""
     s = str(exc).upper()
     return any(k in s for k in ("401", "403", "API_KEY_INVALID", "API KEY NOT", "PERMISSION_DENIED"))
+
+
+def summarize_gemini_error(exc: Exception) -> str:
+    """사용자에게 보여 줄 간결한 Gemini 오류 요약."""
+    s = str(exc)
+    u = s.upper()
+    if "504" in u or "DEADLINE" in u or "TIMEOUT" in u:
+        return "Gemini 서버 응답 시간 초과(504)"
+    if "429" in u or "RESOURCE_EXHAUSTED" in u:
+        return "Gemini 무료 호출 한도 초과(429)"
+    if "503" in u or "UNAVAILABLE" in u or "OVERLOADED" in u:
+        return "Gemini 서버 일시 혼잡(503)"
+    if _is_auth_error(exc):
+        return "Gemini API 키 오류(401/403)"
+    return s[:120]
 
 
 def _discover_available_models(api_key: str) -> list[str]:
@@ -677,10 +701,16 @@ class GeminiService:
             self._client_key = key
         return self._client
 
-    def _candidate_models(self) -> list[str]:
+    def _candidate_models(self, prefer_fast: bool = False) -> list[str]:
         """설정 모델 + 폴백 모델을 실제 사용 가능 모델 목록과 교차해 최적 순서 반환."""
         configured = config.GEMINI_MODEL
-        ordered = [configured] + [m for m in FALLBACK_MODELS if m != configured]
+        if prefer_fast and configured in _SLOW_DEFAULT_MODELS:
+            # 대화형 문장 파싱에서는 504가 잦은 느린 기본 모델보다 빠른 Flash 모델을 우선 시도
+            ordered = list(FALLBACK_MODELS)
+            if configured not in ordered:
+                ordered.append(configured)
+        else:
+            ordered = [configured] + [m for m in FALLBACK_MODELS if m != configured]
         key = config.GEMINI_API_KEY
         if not key:
             return ordered
@@ -689,7 +719,6 @@ class GeminiService:
             return ordered
         avail_set = set(avail)
         verified = [m for m in ordered if m in avail_set]
-        # 목록에 포함된 빠른 flash 계열 추가 (중복 제외)
         for m in avail:
             if "flash" in m and "tts" not in m and "image" not in m and "audio" not in m and m not in verified:
                 if re.fullmatch(r"gemini-\d+(?:\.\d+)?-flash(?:-lite|-preview)?", m):
@@ -710,9 +739,9 @@ class GeminiService:
         return cfg
 
     # ------------------------------------------------------------------
-    def _generate(self, prompt: str, json_mode: bool = False) -> str:
+    def _generate(self, prompt: str, json_mode: bool = False, prefer_fast: bool = False) -> str:
         """재시도 + 대체 모델 폴백이 적용된 generate_content 래퍼."""
-        models = self._candidate_models()
+        models = self._candidate_models(prefer_fast=prefer_fast)
         last_exc: Exception | None = None
         started = time.monotonic()
 
@@ -744,19 +773,18 @@ class GeminiService:
                     last_exc = exc
                     if _is_auth_error(exc):
                         raise RuntimeError(f"Gemini API 키 오류: {exc}") from exc
-                    # 모델/SDK가 thinking_config 옵션을 거부한 경우 해당 옵션 없이 1회 즉시 재시도
                     err_s = str(exc).lower()
                     if use_thinking_cfg and ("thinking" in err_s or "unknown field" in err_s or "invalid argument" in err_s):
                         use_thinking_cfg = False
                         continue
                     if (_is_retryable(exc) and attempt < _MAX_ATTEMPTS_PER_MODEL
-                            and _budget_left() > 3):
-                        wait = min(2 ** attempt, 3)
-                        logger.warning("Gemini %s 일시 오류(시도 %d/%d, %ds 후 재시도): %s",
+                            and _budget_left() > 4):
+                        wait = 1.5
+                        logger.warning("Gemini %s 일시 오류(시도 %d/%d, %.1fs 후 재시도): %s",
                                        model, attempt, _MAX_ATTEMPTS_PER_MODEL, wait, exc)
                         time.sleep(wait)
                         continue
-                    logger.warning("Gemini %s 호출 실패, 다음 모델로 전환: %s", model, exc)
+                    logger.warning("Gemini %s 호출 실패, 다음 모델로 즉시 전환: %s", model, exc)
                     break
 
         raise last_exc or RuntimeError("Gemini 호출에 실패했습니다.")
@@ -772,7 +800,7 @@ class GeminiService:
             default_depart=(today + timedelta(days=30)).isoformat(),
             text=text.strip(),
         )
-        raw = self._generate(prompt, json_mode=True)
+        raw = self._generate(prompt, json_mode=True, prefer_fast=True)
         items = _extract_json_items(raw)
 
         drafts: list[dict[str, Any]] = []

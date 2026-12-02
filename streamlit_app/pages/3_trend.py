@@ -71,14 +71,21 @@ shared.page_header(
 )
 
 with shared.util_bar():
-    u1, u2, u3 = st.columns([2.3, 1.5, 2.2], vertical_alignment="bottom")
+    u1, u2, u3, u4 = st.columns([2.0, 1.2, 1.1, 2.0], vertical_alignment="bottom")
     sel_search = u1.text_input("검색", placeholder="도시명, 공항, 라벨...", key="trend_search")
     sel_country = u2.selectbox("국가", ["전체"] + countries, key="trend_country")
-    sel_period = u3.radio("조회 기간", ["7일", "14일", "30일", "전체"], index=2,
+    sel_state = u3.selectbox("상태", ["전체", "가동 중", "중지"], key="trend_state")
+    sel_period = u4.radio("조회 기간", ["7일", "14일", "30일", "전체"], index=2,
                           horizontal=True, key="trend_period")
 
 period_days = {"7일": 7, "14일": 14, "30일": 30, "전체": 9999}.get(sel_period, 30)
-shown_watches = [w for w in watches if shared.watch_matches(w, sel_search, sel_country)]
+shown_watches = [
+    w for w in watches
+    if shared.watch_matches(w, sel_search, sel_country)
+    and (sel_state == "전체"
+         or (sel_state == "가동 중" and w.active)
+         or (sel_state == "중지" and not w.active))
+]
 if focus_id is not None:
     shown_watches.sort(key=lambda w: (0 if w.id == focus_id else 1, 0 if w.active else 1, w.id or 0))
 else:

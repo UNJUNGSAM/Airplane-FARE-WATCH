@@ -156,6 +156,17 @@ def main() -> int:
           fb2[0]["origin"] == "PUS" and fb2[0]["destination"] == "KIX"
           and fb2[0]["trip_type"] == "round" and fb2[0]["target_price"] == 250000.0)
 
+    # 504 DEADLINE_EXCEEDED 즉시 모델 전환 + 빠른 모델 우선순위
+    from app.services.gemini_service import _is_retryable, summarize_gemini_error
+    check("504 DEADLINE_EXCEEDED는 같은 모델 재시도 안 함",
+          _is_retryable(RuntimeError("504 DEADLINE_EXCEEDED")) is False)
+    check("503 UNAVAILABLE은 재시도 대상",
+          _is_retryable(RuntimeError("503 UNAVAILABLE")) is True)
+    check("504 오류 간결 요약", "504" in summarize_gemini_error(RuntimeError("504 DEADLINE_EXCEEDED")))
+    cands = GeminiService()._candidate_models(prefer_fast=True)
+    check("대화형 파싱은 빠른 2.5-flash가 3.6-flash보다 우선",
+          cands.index("gemini-2.5-flash") < cands.index("gemini-3.6-flash"))
+
     db.delete_watch(wid2)  # 뒤의 활성 조회 검증을 위해 정리
 
     # ---------- 공항 메타데이터 ----------

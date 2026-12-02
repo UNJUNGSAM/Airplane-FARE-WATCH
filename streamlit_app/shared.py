@@ -85,12 +85,13 @@ from app.services.deal import deal_status  # noqa: E402
 from app.services.gemini_service import (  # noqa: E402
     GeminiService,
     parse_watch_query_fallback,  # noqa: F401
+    summarize_gemini_error,  # noqa: F401
 )
 from app.providers.google_flights import GoogleFlightsProvider  # noqa: E402
 
 # 각 페이지가 "이 버전 이상의 shared 가 필요하다"고 선언할 때 쓰는 표식.
 # 비교는 문자열 사전순이므로 반드시 "YYYY-MM-DD.NN" 꼴을 유지한다.
-SHARED_REVISION = "2026-12-02.02"
+SHARED_REVISION = "2026-12-02.03"
 
 CURRENCIES = ["KRW", "USD", "JPY", "EUR", "TWD", "THB", "SGD", "HKD", "AUD", "GBP"]
 HOUR_OPTIONS = ["제한없음"] + [f"{h:02d}시" for h in range(24)]
@@ -278,44 +279,44 @@ section[data-testid="stMain"] .block-container,
 .dot-idle { background: #94a3b8; }
 .dot-teal { background: var(--teal); }
 
-/* 페이지 타이틀 바 (명확한 위계) --------------------------------------- */
+/* 페이지 타이틀 바 (컴팩트한 위계) ------------------------------------- */
 .ap-titlebar {
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--r-box) var(--r-box) 0 0;
-  padding: 16px 22px;
-  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  padding: 11px 18px;
+  display: flex; align-items: center; justify-content: space-between; gap: 14px;
   box-shadow: var(--shadow-xs);
 }
-.ap-titlebar.solo { border-radius: var(--r-box); margin-bottom: 14px; }
-.ap-title-left { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.ap-title-top { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
+.ap-titlebar.solo { border-radius: var(--r-box); margin-bottom: 10px; }
+.ap-title-left { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ap-title-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .ap-eyebrow-badge {
-  font-size: 10.5px; letter-spacing: .07em; text-transform: uppercase;
+  font-size: 10px; letter-spacing: .07em; text-transform: uppercase;
   font-weight: 700; color: var(--blue); background: var(--blue-soft);
-  padding: 2px 8px; border-radius: 5px; font-family: var(--font-mono);
+  padding: 2px 7px; border-radius: 5px; font-family: var(--font-mono);
 }
 .ap-title,
 h1.ap-title,
 [data-testid="stMarkdownContainer"] h1.ap-title {
-  font-size: 21px !important; font-weight: 800 !important; color: var(--ink) !important;
+  font-size: 19px !important; font-weight: 800 !important; color: var(--ink) !important;
   letter-spacing: -.025em !important; margin: 0 !important; padding: 0 !important;
-  line-height: 1.3 !important;
+  line-height: 1.25 !important;
 }
-.ap-desc-inline { font-size: 13px; color: var(--ink-3); font-weight: 400; margin: 0; line-height: 1.45; }
-.ap-titlebar-side { display: flex; align-items: center; gap: 14px; flex: 0 0 auto; }
+.ap-desc-inline { font-size: 12.5px; color: var(--ink-3); font-weight: 400; margin: 0; line-height: 1.4; }
+.ap-titlebar-side { display: flex; align-items: center; gap: 12px; flex: 0 0 auto; }
 .ap-metablock-inline {
-  font-size: 12px; color: var(--ink-3);
-  display: flex; flex-direction: column; align-items: flex-end; line-height: 1.3;
+  font-size: 11.5px; color: var(--ink-3);
+  display: flex; flex-direction: column; align-items: flex-end; line-height: 1.25;
 }
-.ap-metablock-inline .k { font-size: 11px; font-weight: 500; color: var(--ink-3); }
-.ap-metablock-inline .v { font-size: 12.5px; font-weight: 700; color: var(--ink); }
+.ap-metablock-inline .k { font-size: 10.5px; font-weight: 500; color: var(--ink-3); }
+.ap-metablock-inline .v { font-size: 12px; font-weight: 700; color: var(--ink); }
 .ap-cta {
   display: inline-flex; align-items: center; gap: 5px;
   background: var(--navy); color: #fff !important; text-decoration: none !important;
-  border-radius: var(--r-ctl); padding: 8px 15px;
+  border-radius: var(--r-ctl); padding: 7px 14px;
   font-size: 12.5px; font-weight: 700; white-space: nowrap;
-  transition: background .15s ease, transform .1s ease;
+  transition: background .15s ease;
   box-shadow: 0 1px 3px rgba(15, 41, 66, 0.18);
 }
 .ap-cta:hover { background: var(--navy-hover); color: #fff !important; }
@@ -325,8 +326,8 @@ h1.ap-title,
   background: var(--surface-subtle);
   border: 1px solid var(--line); border-top: none;
   border-radius: 0 0 var(--r-box) var(--r-box);
-  padding: 12px 20px !important;
-  margin-bottom: 16px;
+  padding: 8px 18px 10px !important;
+  margin-bottom: 10px;
 }
 .st-key-ap_util [data-testid="stHorizontalBlock"] { align-items: flex-end; }
 .st-key-ap_util [data-testid="stElementContainer"] { margin-bottom: 0 !important; }
@@ -349,31 +350,36 @@ h1.ap-title,
 }
 .st-key-ap_filterbox [data-testid="stExpander"] details > div { padding: 6px 12px 10px !important; }
 
-/* 지표 타일 (KPI 카드) ------------------------------------------------- */
-.ap-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
-.ap-tile {
+/* 지표 요약 바 (초슬림 1줄) --------------------------------------------- */
+.ap-tiles {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
   background: var(--surface); border: 1px solid var(--line);
-  border-radius: var(--r-box); padding: 14px 18px;
-  box-shadow: var(--shadow-xs);
-  display: flex; flex-direction: column; justify-content: space-between; gap: 6px;
-  transition: border-color .15s ease, box-shadow .15s ease;
+  border-radius: 10px; box-shadow: var(--shadow-xs);
+  margin-bottom: 12px; overflow: hidden;
 }
-.ap-tile:hover { border-color: var(--line-strong); box-shadow: var(--shadow); }
-.ap-tile-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.ap-tile .k { font-size: 12px; color: var(--ink-3); font-weight: 600; }
-.ap-tile .ico {
-  font-size: 14px; width: 26px; height: 26px; border-radius: 7px;
-  background: var(--surface-2); display: grid; place-items: center;
+.ap-tile {
+  padding: 7px 14px;
+  border-right: 1px solid var(--line);
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  min-width: 0;
 }
+.ap-tile:last-child { border-right: none; }
+.ap-tile-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.ap-tile .ico { font-size: 13px; flex: 0 0 auto; }
+.ap-tile .k {
+  font-size: 12px; color: var(--ink-3); font-weight: 600;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.ap-tile-val { display: inline-flex; align-items: baseline; gap: 5px; flex: 0 0 auto; }
 .ap-tile .v {
-  font-family: var(--font-mono); font-size: 24px; font-weight: 700;
-  color: var(--ink); letter-spacing: -.03em; line-height: 1.15;
+  font-family: var(--font-mono); font-size: 15.5px; font-weight: 700;
+  color: var(--ink); letter-spacing: -.02em; line-height: 1.2;
 }
 .ap-tile .v .u {
-  font-family: var(--font-sans); font-size: 12px; color: var(--ink-3);
-  font-weight: 600; margin-left: 3px;
+  font-family: var(--font-sans); font-size: 11px; color: var(--ink-3);
+  font-weight: 600; margin-left: 1px;
 }
-.ap-tile .s { font-size: 11.5px; color: var(--ink-3); }
+.ap-tile .s { font-size: 11px; color: #94a3b8; white-space: nowrap; }
 
 /* 패널 · 우측 레일 ----------------------------------------------------- */
 .ap-panel {
@@ -812,6 +818,9 @@ hr { border-color: var(--line) !important; }
 }
 @media (max-width: 1023px) {
   .ap-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ap-tile:nth-child(2) { border-right: none; }
+  .ap-tile:nth-child(3), .ap-tile:nth-child(4) { border-top: 1px solid var(--line); }
+  .ap-tile .s { display: none; }
   .ap-figures { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ap-figure:nth-child(2) { border-right: none; }
   .ap-figure:nth-child(3), .ap-figure:nth-child(4) { border-top: 1px solid var(--line); }
@@ -851,9 +860,9 @@ hr { border-color: var(--line) !important; }
 }
 @media (max-width: 640px) {
   .block-container { padding-top: 8px !important; padding-left: 10px !important; padding-right: 10px !important; }
-  .ap-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-  .ap-tile { padding: 11px 12px; }
-  .ap-tile .v { font-size: 20px; }
+  .ap-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ap-tile { padding: 7px 10px; }
+  .ap-tile .v { font-size: 14.5px; }
   .ap-thead, .ap-row { grid-template-columns: minmax(0, 1fr) 96px; gap: 6px; }
   .ap-c-route, .ap-c-spark, .ap-c-verdict, .ap-c-link { display: none !important; }
   .ap-offer { grid-template-columns: minmax(0, 1fr) 105px; }
@@ -1627,21 +1636,23 @@ def section(label: str) -> None:
 
 
 def tiles(items: list[dict[str, Any]]) -> None:
-    """KPI 지표 카드 4열 그리드."""
+    """초슬림 1줄 KPI 요약 바."""
     default_icons = ["🛫", "🎯", "🔔", "⏱️"]
     cells = []
     for idx, it in enumerate(items):
         icon = it.get("icon") or (default_icons[idx % len(default_icons)])
         unit = f'<span class="u">{html.escape(it["unit"])}</span>' if it.get("unit") else ""
-        sub = f'<div class="s">{html.escape(str(it["sub"]))}</div>' if it.get("sub") else ""
+        sub_txt = str(it["sub"]) if it.get("sub") else ""
+        title_attr = f' title="{html.escape(sub_txt)}"' if sub_txt else ""
         cells.append(
-            f'<div class="ap-tile">'
+            f'<div class="ap-tile"{title_attr}>'
             f'<div class="ap-tile-head">'
-            f'<span class="k">{html.escape(it["label"])}</span>'
             f'<span class="ico">{icon}</span>'
+            f'<span class="k">{html.escape(it["label"])}</span>'
             f'</div>'
-            f'<div class="v">{it["value"]}{unit}</div>'
-            f'{sub}'
+            f'<div class="ap-tile-val">'
+            f'<span class="v">{it["value"]}{unit}</span>'
+            f'</div>'
             f'</div>'
         )
     st.markdown(f'<div class="ap-tiles">{"".join(cells)}</div>', unsafe_allow_html=True)
