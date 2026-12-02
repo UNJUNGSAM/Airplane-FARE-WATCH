@@ -90,7 +90,7 @@ from app.providers.google_flights import GoogleFlightsProvider  # noqa: E402
 
 # 각 페이지가 "이 버전 이상의 shared 가 필요하다"고 선언할 때 쓰는 표식.
 # 비교는 문자열 사전순이므로 반드시 "YYYY-MM-DD.NN" 꼴을 유지한다.
-SHARED_REVISION = "2026-12-02.01"
+SHARED_REVISION = "2026-12-02.02"
 
 CURRENCIES = ["KRW", "USD", "JPY", "EUR", "TWD", "THB", "SGD", "HKD", "AUD", "GBP"]
 HOUR_OPTIONS = ["제한없음"] + [f"{h:02d}시" for h in range(24)]
@@ -1013,17 +1013,35 @@ def sync_note(code: str) -> str | None:
 
 
 # ---------------------------------------------------------------------------
-# 접근 제어
+# 접근 제어 (같은 브라우저 90일 자동 로그인 + 브라우저 비밀번호 자동완성)
 # ---------------------------------------------------------------------------
 _AUTH_FLAG = "_authenticated"
 _AUTH_TOKEN = "_auth_token"
+_AUTH_COOKIE = "afw_auth"
+_AUTH_STORAGE_KEY = "afw_auth_token"
+_AUTH_PERSIST_DAYS = 90
+_AUTH_PERSIST_PENDING = "_auth_persist_pending"
+_AUTH_CLEAR_PENDING = "_auth_clear_pending"
+_AUTH_PERSISTED_ONCE = "_auth_persisted_once"
 
 
 def _window_token(day: date) -> str:
-    """해당 날짜에 유효한 접속 토큰. APP_PASSWORD로부터 결정적으로 파생된다."""
+    """해당 날짜에 유효한 단기 접속 토큰 (URL 공유·호환용, 당일+전일)."""
     pw = config.get_secret("APP_PASSWORD") or ""
     return hmac.new(pw.encode(), f"afw-auth:{day.isoformat()}".encode(),
                     hashlib.sha256).hexdigest()[:24]
+
+
+def _persistent_token_sig(day: date) -> str:
+    pw = config.get_secret("APP_PASSWORD") or ""
+    return hmac.new(pw.encode(), f"afw-persist:{day.isoformat()}".encode(),
+                    hashlib.sha256).hexdigest()[:28]
+
+
+def _issue_persistent_token(day: date | None = None) -> str:
+    """같은 브라우저 자동 로그인용 90일 무상태 HMAC 토큰 (비밀번호 변경 시 즉시 무효)."""
+    d = day or date.today()
+    return f"p.{d.isoformat()}.{_persistent_token_sig(d)}"
 
 
 def _issue_auth_token() -> str:
@@ -1034,7 +1052,20 @@ def _issue_auth_token() -> str:
 def _token_valid(tok: str | None) -> bool:
     if not tok:
         return False
-    t = str(tok)
+    t = str(tok).strip()
+    # 1) 90일 장기 브라우저 토큰: p.<YYYY-MM-DD>.<sig>
+    if t.startswith("p."):
+        parts = t.split(".")
+        if len(parts) != 3:
+            return False
+        issued = safe_date(parts[1])
+        if issued is None:
+            return False
+        age = (date.today() - issued).days
+        if age < -1 or age > _AUTH_PERSIST_DAYS:
+            return False
+        return hmac.compare_digest(parts[2], _persistent_token_sig(issued))
+    # 2) 단기 토큰 (당일 + 전일)
     return any(
         hmac.compare_digest(t, _window_token(date.today() - timedelta(days=off)))
         for off in (0, 1)
@@ -1073,19 +1104,223 @@ def _keep_token_in_url() -> None:
             pass
 
 
+def _cookie_token() -> str | None:
+    """Streamlit 요청 헤더의 브라우저 쿠키(afw_auth)에서 토큰을 읽는다."""
+    try:
+        cookies = getattr(getattr(st, "context", None), "cookies", None)
+        if cookies and _AUTH_COOKIE in cookies:
+            return str(cookies[_AUTH_COOKIE]).strip() or None
+    except Exception:  # noqa: BLE001
+        return None
+    return None
+
+
+def _render_auth_js(script: str) -> None:
+    """보이지 않는 0px iframe으로 브라우저 쿠키·localStorage 동기화 스크립트를 실행한다."""
+    try:
+        import streamlit.components.v1 as components
+
+        components.html(f"<script>{script}</script>", height=0, width=0)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _persist_browser_token_js(tok: str) -> None:
+    """같은 브라우저의 cookie + localStorage 모두에 장기 로그인 토큰을 저장한다."""
+    import json as _json
+
+    tok_js = _json.dumps(tok)
+    key_js = _json.dumps(_AUTH_STORAGE_KEY)
+    ck_js = _json.dumps(_AUTH_COOKIE)
+    max_age = _AUTH_PERSIST_DAYS * 86400
+    _render_auth_js(f"""
+    (function() {{
+      var tok = {tok_js};
+      var key = {key_js};
+      var ck = {ck_js};
+      var isHttps = (location.protocol === "https:");
+      var attrs = "; path=/; max-age={max_age}" + (isHttps ? "; SameSite=None; Secure" : "; SameSite=Lax");
+      function save(w) {{
+        try {{ w.localStorage.setItem(key, tok); }} catch (e) {{}}
+        try {{ w.sessionStorage.removeItem("afw_auto_tried"); }} catch (e) {{}}
+        try {{ w.document.cookie = ck + "=" + encodeURIComponent(tok) + attrs; }} catch (e) {{}}
+      }}
+      save(window);
+      try {{ if (window.parent && window.parent !== window) save(window.parent); }} catch (e) {{}}
+    }})();
+    """)
+
+
+def _clear_browser_token_js() -> None:
+    """로그아웃 또는 무효 토큰 정리 시 cookie + localStorage에서 토큰을 제거한다."""
+    import json as _json
+
+    key_js = _json.dumps(_AUTH_STORAGE_KEY)
+    ck_js = _json.dumps(_AUTH_COOKIE)
+    _render_auth_js(f"""
+    (function() {{
+      var key = {key_js};
+      var ck = {ck_js};
+      var isHttps = (location.protocol === "https:");
+      var attrs = "; path=/; max-age=0" + (isHttps ? "; SameSite=None; Secure" : "; SameSite=Lax");
+      function wipe(w) {{
+        try {{ w.localStorage.removeItem(key); }} catch (e) {{}}
+        try {{ w.sessionStorage.removeItem("afw_auto_tried"); }} catch (e) {{}}
+        try {{ w.document.cookie = ck + "=" + attrs; }} catch (e) {{}}
+      }}
+      wipe(window);
+      try {{ if (window.parent && window.parent !== window) wipe(window.parent); }} catch (e) {{}}
+    }})();
+    """)
+
+
+def _autologin_and_autofill_js() -> None:
+    """미인증 방문 시 localStorage/쿠키 토큰으로 자동 로그인하고, 입력창 자동완성 속성을 보강한다."""
+    import json as _json
+
+    key_js = _json.dumps(_AUTH_STORAGE_KEY)
+    ck_js = _json.dumps(_AUTH_COOKIE)
+    max_age = _AUTH_PERSIST_DAYS * 86400
+    _render_auth_js(f"""
+    (function() {{
+      var key = {key_js};
+      var ck = {ck_js};
+      function readCookie(doc) {{
+        try {{
+          var m = (doc.cookie || "").match(new RegExp("(?:^|; )" + ck + "=([^;]*)"));
+          return m ? decodeURIComponent(m[1]) : "";
+        }} catch (e) {{ return ""; }}
+      }}
+      function getStored() {{
+        var targets = [];
+        try {{ if (window.parent && window.parent !== window) targets.push(window.parent); }} catch (e) {{}}
+        targets.push(window);
+        for (var i = 0; i < targets.length; i++) {{
+          try {{
+            var v = targets[i].localStorage.getItem(key);
+            if (v) return v;
+          }} catch (e) {{}}
+          var cv = readCookie(targets[i].document);
+          if (cv) return cv;
+        }}
+        return "";
+      }}
+      var targetWin = window;
+      try {{ if (window.parent && window.parent !== window) targetWin = window.parent; }} catch (e) {{}}
+
+      var tok = getStored();
+      if (tok) {{
+        var tried = "";
+        try {{ tried = targetWin.sessionStorage.getItem("afw_auto_tried") || ""; }} catch (e) {{}}
+        if (tried !== tok) {{
+          try {{ targetWin.sessionStorage.setItem("afw_auto_tried", tok); }} catch (e) {{}}
+          // 1) 쿠키 복구
+          try {{
+            var isHttps = (targetWin.location.protocol === "https:");
+            var attrs = "; path=/; max-age={max_age}" + (isHttps ? "; SameSite=None; Secure" : "; SameSite=Lax");
+            targetWin.document.cookie = ck + "=" + encodeURIComponent(tok) + attrs;
+          }} catch (e) {{}}
+          // 2) sandbox(allow-top-navigation 미허용)에서도 동작하도록 history.replaceState + popstate + 자동 로그인 입력 전달
+          try {{
+            var u = new URL(targetWin.location.href);
+            if (u.searchParams.get("t") !== tok) {{
+              u.searchParams.set("t", tok);
+              targetWin.history.replaceState(null, "", u.toString());
+              targetWin.dispatchEvent(new targetWin.PopStateEvent("popstate"));
+            }}
+          }} catch (e) {{}}
+          // 3) 숨겨진 토큰 전달 입력창을 통해 Streamlit 백엔드에 즉시 전달 (iframe sandbox 완전 호환)
+          function submitStoredToken() {{
+            try {{
+              var doc = targetWin.document;
+              var wrap = doc.querySelector(".st-key-afw_auto_box");
+              if (!wrap) return false;
+              var inp = wrap.querySelector("input");
+              var btn = wrap.querySelector("button");
+              if (!inp || !btn) return false;
+              var setter = Object.getOwnPropertyDescriptor(targetWin.HTMLInputElement.prototype, "value").set;
+              setter.call(inp, tok);
+              inp.dispatchEvent(new targetWin.Event("input", {{ bubbles: true }}));
+              inp.dispatchEvent(new targetWin.Event("change", {{ bubbles: true }}));
+              setTimeout(function() {{ btn.click(); }}, 60);
+              return true;
+            }} catch (e) {{ return false; }}
+          }}
+          if (!submitStoredToken()) {{
+            setTimeout(submitStoredToken, 180);
+            setTimeout(submitStoredToken, 450);
+          }}
+          return;
+        }}
+      }}
+      // 브라우저 비밀번호 관리자 자동입력이 안정적으로 동작하도록 password input 속성 보강
+      function enhancePw() {{
+        try {{
+          var doc = targetWin.document;
+          var pw = doc.querySelector('input[type="password"]');
+          if (pw) {{
+            if (!pw.getAttribute("name")) pw.setAttribute("name", "password");
+            pw.setAttribute("autocomplete", "current-password");
+          }}
+        }} catch (e) {{}}
+      }}
+      enhancePw();
+      setTimeout(enhancePw, 250);
+    }})();
+    """)
+
+
+def logout() -> None:
+    """현재 브라우저의 자동 로그인 토큰과 세션을 모두 해제한다."""
+    st.session_state.pop(_AUTH_FLAG, None)
+    st.session_state.pop(_AUTH_TOKEN, None)
+    st.session_state.pop(_AUTH_PERSIST_PENDING, None)
+    st.session_state.pop(_AUTH_PERSISTED_ONCE, None)
+    st.session_state[_AUTH_CLEAR_PENDING] = True
+    try:
+        if "t" in st.query_params:
+            del st.query_params["t"]
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def authenticated() -> bool:
     if stale_config_reason():
         return True
     if not config.auth_enabled():
         return True
+    if st.session_state.get(_AUTH_CLEAR_PENDING):
+        return False
     if st.session_state.get(_AUTH_FLAG):
         _keep_token_in_url()
+        if st.session_state.pop(_AUTH_PERSIST_PENDING, False):
+            _persist_browser_token_js(st.session_state[_AUTH_TOKEN])
         return True
+
+    # 1) URL 토큰 확인 (북마크 또는 재접속)
     url_token = st.query_params.get("t")
     if _token_valid(url_token):
+        fresh_tok = _issue_persistent_token()
         st.session_state[_AUTH_FLAG] = True
-        st.session_state[_AUTH_TOKEN] = url_token
+        st.session_state[_AUTH_TOKEN] = fresh_tok
+        _keep_token_in_url()
+        if not st.session_state.get(_AUTH_PERSISTED_ONCE):
+            st.session_state[_AUTH_PERSISTED_ONCE] = True
+            _persist_browser_token_js(fresh_tok)
         return True
+
+    # 2) 브라우저 쿠키 확인 (서버 사이드 즉시 인증 — 로그인 화면 깜빡임 없음)
+    ck_token = _cookie_token()
+    if _token_valid(ck_token):
+        fresh_tok = _issue_persistent_token()
+        st.session_state[_AUTH_FLAG] = True
+        st.session_state[_AUTH_TOKEN] = fresh_tok
+        _keep_token_in_url()
+        if ck_token != fresh_tok and not st.session_state.get(_AUTH_PERSISTED_ONCE):
+            st.session_state[_AUTH_PERSISTED_ONCE] = True
+            _persist_browser_token_js(fresh_tok)
+        return True
+
     return False
 
 
@@ -1093,8 +1328,48 @@ def require_auth() -> None:
     if authenticated():
         return
 
+    # 방금 로그아웃했거나 URL에 만료/불일치 토큰이 들어온 경우 브라우저 저장 토큰을 정리한다
+    invalid_url_tok = st.query_params.get("t")
+    cleared_now = bool(st.session_state.pop(_AUTH_CLEAR_PENDING, False))
+
+    # localStorage 자동 로그인 브리지 (화면에는 보이지 않도록 숨김)
     st.markdown(
-        '<div style="max-width:380px;margin:14vh auto 18px;text-align:center;">'
+        "<style>.st-key-afw_auto_box{position:fixed;left:-9999px;top:-9999px;"
+        "width:1px;height:1px;overflow:hidden;opacity:0;}</style>",
+        unsafe_allow_html=True,
+    )
+    with st.container(key="afw_auto_box"):
+        auto_tok = st.text_input("auto_tok", key="_afw_auto_tok", label_visibility="collapsed")
+        auto_go = st.button("auto_go", key="_afw_auto_go")
+
+    if auto_go and auto_tok:
+        if _token_valid(auto_tok):
+            fresh_tok = _issue_persistent_token()
+            st.session_state[_AUTH_FLAG] = True
+            st.session_state[_AUTH_TOKEN] = fresh_tok
+            st.session_state[_AUTH_PERSIST_PENDING] = True
+            st.session_state[_AUTH_PERSISTED_ONCE] = True
+            try:
+                st.query_params["t"] = fresh_tok
+            except Exception:  # noqa: BLE001
+                pass
+            st.rerun()
+        else:
+            cleared_now = True
+
+    if cleared_now or invalid_url_tok:
+        _clear_browser_token_js()
+        if invalid_url_tok:
+            try:
+                del st.query_params["t"]
+            except Exception:  # noqa: BLE001
+                pass
+    else:
+        # 쿠키가 막힌 브라우저에서도 localStorage로 자동 로그인 + 비밀번호 자동완성 보강
+        _autologin_and_autofill_js()
+
+    st.markdown(
+        '<div style="max-width:380px;margin:13vh auto 18px;text-align:center;">'
         '<div style="display:inline-grid;place-items:center;width:44px;height:44px;border-radius:11px;'
         'background:linear-gradient(135deg,#0f2942,#0284c7);margin-bottom:12px;">'
         f'{_MARK_SVG}</div>'
@@ -1103,17 +1378,26 @@ def require_auth() -> None:
         '접근하려면 비밀번호를 입력하여 주십시오.</div></div>',
         unsafe_allow_html=True,
     )
-    _, mid, _ = st.columns([1, 1.2, 1])
+    _, mid, _ = st.columns([1, 1.25, 1])
     with mid:
         with st.form("login_form", border=True):
-            pw = st.text_input("비밀번호", type="password", label_visibility="collapsed",
-                               placeholder="비밀번호 입력")
+            pw = st.text_input(
+                "비밀번호",
+                type="password",
+                autocomplete="current-password",
+                label_visibility="collapsed",
+                placeholder="비밀번호 입력",
+            )
+            remember = st.checkbox("이 브라우저에서 자동 로그인 유지 (90일)", value=True)
             ok = st.form_submit_button("입장하기", type="primary", width="stretch")
         if ok:
             if config.check_password(pw):
-                tok = _issue_auth_token()
+                tok = _issue_persistent_token() if remember else _issue_auth_token()
                 st.session_state[_AUTH_FLAG] = True
                 st.session_state[_AUTH_TOKEN] = tok
+                if remember:
+                    st.session_state[_AUTH_PERSIST_PENDING] = True
+                    st.session_state[_AUTH_PERSISTED_ONCE] = True
                 try:
                     st.query_params["t"] = tok
                 except Exception:  # noqa: BLE001

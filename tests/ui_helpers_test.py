@@ -104,8 +104,16 @@ def main() -> int:
               shared._token_valid(shared._window_token(date.today() - timedelta(days=2))), False)
         check("엉뚱한 토큰은 무효", shared._token_valid("abcd1234"), False)
         prev = tok
+        ptok = shared._issue_persistent_token()
+        check("90일 자동 로그인 토큰 발급 및 유효", shared._token_valid(ptok), True)
+        check("89일 전 장기 토큰도 유효",
+              shared._token_valid(shared._issue_persistent_token(date.today() - timedelta(days=89))), True)
+        check("91일 전 장기 토큰은 만료",
+              shared._token_valid(shared._issue_persistent_token(date.today() - timedelta(days=91))), False)
+        check("형식 깨진 장기 토큰은 무효", shared._token_valid("p.not-a-date.abc"), False)
         os.environ["APP_PASSWORD"] = "changed"
         check("비밀번호를 바꾸면 기존 토큰 즉시 무효", shared._token_valid(prev), False)
+        check("비밀번호를 바꾸면 90일 장기 토큰도 즉시 무효", shared._token_valid(ptok), False)
     finally:
         os.environ.pop("APP_PASSWORD", None)
 

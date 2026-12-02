@@ -15,7 +15,7 @@ import streamlit as st
 
 import shared
 
-_NEEDS_SHARED = "2026-12-02.01"
+_NEEDS_SHARED = "2026-12-02.02"
 if getattr(shared, "SHARED_REVISION", "") < _NEEDS_SHARED:
     st.error(
         "**배포된 새 코드가 아직 적용되지 않았습니다.** "
@@ -108,6 +108,12 @@ if not shared.auth_enabled():
         "**접근 비밀번호가 설정되지 않았습니다.** 지금은 이 주소를 아는 누구나 감시 조건을 "
         "추가·삭제하고 텔레그램 발송까지 시킬 수 있습니다. Secrets에 `APP_PASSWORD` 를 추가하여 주십시오."
     )
+else:
+    ac1, ac2 = st.columns([3.8, 1.2], vertical_alignment="center")
+    ac1.success("🔒 **접근 비밀번호 보호 활성** — 같은 브라우저에서는 90일간 자동 로그인됩니다.")
+    if ac2.button("이 브라우저 로그아웃", key="btn_browser_logout", width="stretch"):
+        shared.logout()
+        st.rerun()
 
 # ---------------------------------------------------------------------------
 # 브라우저 세션 임시 키 입력
