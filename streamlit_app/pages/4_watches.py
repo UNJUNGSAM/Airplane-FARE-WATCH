@@ -151,9 +151,10 @@ with st.container(border=True):
             for _id in _ids:
                 dbase.set_active(_id, True)
         synced = shared.edit_with_sync(_bulk_on, f"chore: 감시 조건 {len(selected_ids)}건 일괄 가동")
-        for _id in selected_ids:
-            st.session_state[f"wsel_{_id}"] = False
-        st.session_state["watch_flash"] = {"ok": synced, "msg": f"선택한 {len(selected_ids):,}건을 감시 가동으로 전환하였습니다."}
+        if synced:
+            for _id in selected_ids:
+                st.session_state[f"wsel_{_id}"] = False
+            st.session_state["watch_flash"] = {"ok": True, "msg": f"선택한 {len(selected_ids):,}건을 감시 가동으로 전환하였습니다."}
         st.rerun()
 
     if b5.button("선택 중지", key="btn_bulk_off", width="stretch", disabled=not selected_ids):
@@ -161,9 +162,10 @@ with st.container(border=True):
             for _id in _ids:
                 dbase.set_active(_id, False)
         synced = shared.edit_with_sync(_bulk_off, f"chore: 감시 조건 {len(selected_ids)}건 일괄 중지")
-        for _id in selected_ids:
-            st.session_state[f"wsel_{_id}"] = False
-        st.session_state["watch_flash"] = {"ok": synced, "msg": f"선택한 {len(selected_ids):,}건을 감시 중지로 전환하였습니다."}
+        if synced:
+            for _id in selected_ids:
+                st.session_state[f"wsel_{_id}"] = False
+            st.session_state["watch_flash"] = {"ok": True, "msg": f"선택한 {len(selected_ids):,}건을 감시 중지로 전환하였습니다."}
         st.rerun()
 
     if b6.button(
@@ -200,12 +202,13 @@ if bulk_del_ids:
             for _id in _ids:
                 dbase.delete_watch(_id)
         synced = shared.edit_with_sync(_wipe_selected, f"chore: 감시 조건 {len(bulk_del_ids)}건 일괄 삭제")
-        for _id in bulk_del_ids:
-            st.session_state.pop(f"wsel_{_id}", None)
         st.session_state.pop("confirm_bulk_del", None)
-        if edit_id in bulk_del_ids:
-            st.session_state.pop("edit_watch_id", None)
-        st.session_state["watch_flash"] = {"ok": synced, "msg": f"감시 조건 {len(bulk_del_ids):,}건을 삭제하였습니다."}
+        if synced:
+            for _id in bulk_del_ids:
+                st.session_state.pop(f"wsel_{_id}", None)
+            if edit_id in bulk_del_ids:
+                st.session_state.pop("edit_watch_id", None)
+            st.session_state["watch_flash"] = {"ok": True, "msg": f"감시 조건 {len(bulk_del_ids):,}건을 삭제하였습니다."}
         st.rerun()
     if nc.button("취소", key="bulk_del_no", width="stretch"):
         st.session_state.pop("confirm_bulk_del", None)
@@ -220,7 +223,8 @@ if st.session_state.get("confirm_inactive"):
                 dbase.delete_watch(_id)
         synced = shared.edit_with_sync(_wipe_inactive, f"chore: 비활성 감시 조건 {len(inactive)}건 삭제")
         st.session_state.pop("confirm_inactive", None)
-        st.session_state["watch_flash"] = {"ok": synced, "msg": f"중지된 조건 {len(inactive):,}건을 삭제하였습니다."}
+        if synced:
+            st.session_state["watch_flash"] = {"ok": True, "msg": f"중지된 조건 {len(inactive):,}건을 삭제하였습니다."}
         st.rerun()
     if nc.button("취소", key="inactive_no", width="stretch"):
         st.session_state.pop("confirm_inactive", None)
@@ -234,8 +238,9 @@ if st.session_state.get("confirm_reset"):
             dbase.delete_all_watches()
         synced = shared.edit_with_sync(_wipe_all, "chore: 감시 조건 전체 초기화")
         st.session_state.pop("confirm_reset", None)
-        st.session_state.pop("edit_watch_id", None)
-        st.session_state["watch_flash"] = {"ok": synced, "msg": "모든 감시 조건을 초기화하였습니다."}
+        if synced:
+            st.session_state.pop("edit_watch_id", None)
+            st.session_state["watch_flash"] = {"ok": True, "msg": "모든 감시 조건을 초기화하였습니다."}
         st.rerun()
     if nc.button("취소", key="reset_no", width="stretch"):
         st.session_state.pop("confirm_reset", None)
@@ -549,10 +554,11 @@ else:
                     lambda d_, _id=w.id, _a=new_state: d_.set_active(_id, _a),
                     f"chore: 감시 {'활성' if new_state else '중지'} [{shared.watch_code(w)}]",
                 )
-                st.session_state["watch_flash"] = {
-                    "ok": synced,
-                    "msg": f"{shared.watch_code(w)} 조건을 {'가동' if new_state else '중지'} 상태로 변경하였습니다.",
-                }
+                if synced:
+                    st.session_state["watch_flash"] = {
+                        "ok": True,
+                        "msg": f"{shared.watch_code(w)} 조건을 {'가동' if new_state else '중지'} 상태로 변경하였습니다.",
+                    }
                 st.rerun()
 
             ac5.link_button("구글 항공권 ↗", shared.flights_search_url(w), width="stretch")
@@ -570,11 +576,12 @@ else:
                         f"chore: 감시 조건 삭제 [{shared.watch_code(w)}]",
                     )
                     st.session_state.pop("confirm_del_id", None)
-                    st.session_state.pop(f"wsel_{w.id}", None)
-                    st.session_state["watch_flash"] = {
-                        "ok": synced,
-                        "msg": f"{shared.watch_code(w)} ({shared.route_title(w)}) 조건을 삭제하였습니다.",
-                    }
+                    if synced:
+                        st.session_state.pop(f"wsel_{w.id}", None)
+                        st.session_state["watch_flash"] = {
+                            "ok": True,
+                            "msg": f"{shared.watch_code(w)} ({shared.route_title(w)}) 조건을 삭제하였습니다.",
+                        }
                     st.rerun()
                 if dc3.button("취소", key=f"del_no_{w.id}", width="stretch"):
                     st.session_state.pop("confirm_del_id", None)

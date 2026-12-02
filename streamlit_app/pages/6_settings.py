@@ -96,6 +96,14 @@ with c3:
         ),
         unsafe_allow_html=True,
     )
+    if shared.github_sync.ready():
+        if st.button("GitHub 토큰 연결 테스트", key="test_github", width="stretch"):
+            with st.spinner("GitHub 토큰과 저장소 권한을 확인하고 있습니다..."):
+                ok, msg = shared.github_sync.test_connection()
+            if ok:
+                st.success(msg)
+            else:
+                st.error(msg)
 
 if not shared.github_sync.ready():
     st.info(

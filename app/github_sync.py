@@ -28,6 +28,37 @@ def _repo():
     return client.get_repo(config.GITHUB_REPO)
 
 
+def test_connection() -> tuple[bool, str]:
+    """현재 설정된 GITHUB_TOKEN / GITHUB_REPO로 실제 읽기·쓰기 권한을 검증한다."""
+    if not ready():
+        return False, "GITHUB_TOKEN 또는 GITHUB_REPO가 설정되지 않았습니다."
+    try:
+        repo = _repo()
+        perms = getattr(repo, "permissions", None)
+        can_push = bool(getattr(perms, "push", True)) if perms is not None else True
+        if not can_push:
+            return False, (
+                f"저장소({config.GITHUB_REPO})는 읽을 수 있으나 쓰기(push) 권한이 없습니다. "
+                "토큰 권한에 Contents: Read and write (또는 Classic repo)를 부여해 주세요."
+            )
+        return True, f"GitHub 저장소({repo.full_name}) 연결 및 쓰기 권한이 정상입니다."
+    except Exception as exc:  # noqa: BLE001
+        msg = str(exc)
+        if "401" in msg or "Bad credentials" in msg:
+            return False, (
+                "GitHub 토큰(GITHUB_TOKEN)이 만료되었거나 올바르지 않습니다 (401 Bad credentials). "
+                "GitHub에서 새 토큰을 발급해 Streamlit Cloud Secrets의 GITHUB_TOKEN을 갱신해 주세요."
+            )
+        if "403" in msg or "Resource not accessible" in msg:
+            return False, (
+                "토큰 권한이 부족합니다 (403). Fine-grained 토큰은 Contents: Read and write, "
+                "Classic 토큰은 repo 권한이 필요합니다."
+            )
+        if "404" in msg or "Not Found" in msg:
+            return False, f"저장소({config.GITHUB_REPO})를 찾지 못했습니다 (404). 저장소 이름 또는 토큰 권한을 확인해 주세요."
+        return False, f"GitHub 연결 실패: {msg}"
+
+
 class RemoteChanged(RuntimeError):
     """커밋하려는 사이에 원격 DB가 다른 주체(다른 사용자·Actions 크론)에 의해 바뀌었다."""
 

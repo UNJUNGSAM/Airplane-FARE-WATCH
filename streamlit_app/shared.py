@@ -917,6 +917,22 @@ def _set_sync_flash(level: str, msg: str) -> None:
         pass
 
 
+def _format_sync_error(exc: Exception, stage: str) -> str:
+    raw = str(exc)
+    if "401" in raw or "Bad credentials" in raw:
+        return (
+            "GitHub 토큰(`GITHUB_TOKEN`)이 만료되었거나 올바르지 않아 동기화에 실패했습니다 (401 Bad credentials). "
+            "GitHub에서 새 토큰을 발급해 Streamlit Cloud의 **Manage app → Settings → Secrets**에서 "
+            "`GITHUB_TOKEN` 값을 갱신해 주세요. (또는 **설정** 탭에서 새 토큰을 임시 입력해 바로 적용할 수 있습니다.)"
+        )
+    if "403" in raw or "Resource not accessible" in raw:
+        return (
+            "GitHub 토큰 권한이 부족해 동기화에 실패했습니다 (403). "
+            "토큰에 저장소 쓰기 권한(`Contents: Read and write` 또는 Classic `repo`)이 있는지 확인해 주세요."
+        )
+    return f"{stage} ({raw})"
+
+
 def edit_with_sync(edit_fn, commit_msg: str) -> bool:
     """원격 DB 최신본 기준으로 편집 후 GitHub에 커밋 (미설정 시 로컬만 수정).
 
@@ -936,9 +952,8 @@ def edit_with_sync(edit_fn, commit_msg: str) -> bool:
                 remote = fetch_fn()
             except Exception as exc:  # noqa: BLE001
                 _set_sync_flash(
-                    "warning",
-                    f"원격 GitHub DB를 읽어오지 못해 동기화를 중단하였습니다. "
-                    f"잠시 후 다시 시도하여 주십시오. ({exc})",
+                    "error" if ("401" in str(exc) or "Bad credentials" in str(exc)) else "warning",
+                    _format_sync_error(exc, "원격 GitHub DB를 읽어오지 못해 동기화를 중단하였습니다."),
                 )
                 return False
 
@@ -969,8 +984,8 @@ def edit_with_sync(edit_fn, commit_msg: str) -> bool:
                     return False
             except Exception as exc:  # noqa: BLE001
                 _set_sync_flash(
-                    "warning",
-                    f"로컬에는 저장되었으나 GitHub 동기화에 실패하였습니다. ({exc})",
+                    "error" if ("401" in str(exc) or "Bad credentials" in str(exc)) else "warning",
+                    _format_sync_error(exc, "로컬에는 저장되었으나 GitHub 동기화에 실패하였습니다."),
                 )
                 return False
     return False
