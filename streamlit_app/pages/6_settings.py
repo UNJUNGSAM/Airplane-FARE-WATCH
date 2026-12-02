@@ -15,7 +15,7 @@ import streamlit as st
 
 import shared
 
-_NEEDS_SHARED = "2026-12-02.02"
+_NEEDS_SHARED = "2026-12-02.04"
 if getattr(shared, "SHARED_REVISION", "") < _NEEDS_SHARED:
     st.error(
         "**배포된 새 코드가 아직 적용되지 않았습니다.** "
@@ -31,7 +31,7 @@ eng = shared.engine_state()
 shared.page_header(
     eyebrow="Settings",
     title="연동 상태 및 시스템 설정",
-    desc="감시 파이프라인(Gemini · Telegram · GitHub) 연동 상태와 절전 방지 설정을 확인합니다.",
+    desc="감시 파이프라인(SerpApi · Gemini · Telegram · GitHub) 연동 상태와 절전 방지 설정을 확인합니다.",
     meta_label="운영 상태",
     meta_value=eng["label"],
     attached=False,
@@ -47,8 +47,27 @@ def status_panel(name: str, ok: bool, ok_text: str, ng_text: str, rows: list[tup
             f'{badge[1]}</span></div><div class="ap-panel-b">{body}</div></div>')
 
 
-c1, c2, c3 = st.columns(3, gap="medium")
-with c1:
+r1c1, r1c2 = st.columns(2, gap="medium")
+with r1c1:
+    st.markdown(
+        status_panel(
+            "SerpApi 항공권 조회", shared.config.serpapi_ready(), "연동됨", "미설정",
+            [("조회 엔진", '<span class="mono">Google Flights (SerpApi)</span>'),
+             ("API 키", f'<span class="mono">{shared.mask(shared.config.SERPAPI_API_KEY)}</span>'),
+             ("용도", "실시간 항공권 최저가 조회 (월 250회 무료)")],
+        ),
+        unsafe_allow_html=True,
+    )
+    if shared.config.serpapi_ready():
+        if st.button("SerpApi 연결 · 잔여 횟수 확인", key="test_serpapi", type="primary", width="stretch"):
+            with st.spinner("SerpApi 계정과 이번 달 잔여 횟수를 확인하고 있습니다..."):
+                ok, msg = shared.check_serpapi_account(shared.config.SERPAPI_API_KEY or "")
+            if ok:
+                st.success(msg)
+            else:
+                st.error(msg)
+
+with r1c2:
     st.markdown(
         status_panel(
             "Gemini AI", shared.config.gemini_ready(), "연동됨", "미설정",
@@ -67,7 +86,8 @@ with c1:
                 except Exception as exc:  # noqa: BLE001
                     st.error(f"Gemini 호출 실패: {exc}")
 
-with c2:
+r2c1, r2c2 = st.columns(2, gap="medium")
+with r2c1:
     st.markdown(
         status_panel(
             "Telegram 알림", shared.config.telegram_ready(), "연동됨", "미설정",
@@ -78,7 +98,7 @@ with c2:
         unsafe_allow_html=True,
     )
     if shared.config.telegram_ready():
-        if st.button("텔레그램 테스트 메시지 발송", key="test_telegram", type="primary", width="stretch"):
+        if st.button("텔레그램 테스트 메시지 발송", key="test_telegram", width="stretch"):
             with st.spinner("텔레그램으로 테스트 메시지를 전송하고 있습니다..."):
                 ok, msg = shared.notifier.send_test_message()
             if ok:
@@ -86,7 +106,7 @@ with c2:
             else:
                 st.error(msg)
 
-with c3:
+with r2c2:
     st.markdown(
         status_panel(
             "GitHub 동기화", shared.github_sync.ready(), "연동됨", "로컬 모드",
@@ -104,6 +124,14 @@ with c3:
                 st.success(msg)
             else:
                 st.error(msg)
+
+if not shared.config.serpapi_ready():
+    st.warning(
+        "**SerpApi API 키(`SERPAPI_API_KEY`)가 미설정 상태입니다.** "
+        "Streamlit Cloud에서는 Google 직접 조회가 차단되므로, "
+        "**Manage app → Settings → Secrets**에 `SERPAPI_API_KEY = \"내_API_키\"`를 추가하거나 "
+        "아래 임시 입력 칸에 넣어 바로 테스트해 주세요."
+    )
 
 if not shared.github_sync.ready():
     st.info(
@@ -126,7 +154,7 @@ else:
 # ---------------------------------------------------------------------------
 # 브라우저 세션 임시 키 입력
 # ---------------------------------------------------------------------------
-_ready_all = cfg.gemini_ready() and cfg.telegram_ready()
+_ready_all = cfg.serpapi_ready() and cfg.gemini_ready() and cfg.telegram_ready()
 with st.expander("⚙️ 이 브라우저 세션에서만 키를 임시로 적용하기", expanded=not _ready_all):
     st.markdown(
         '<div style="font-size:13px;color:#475569;margin-bottom:12px;">'
@@ -139,19 +167,22 @@ with st.expander("⚙️ 이 브라우저 세션에서만 키를 임시로 적�
         return "이미 설정됨 - 바꿀 때만 입력" if cfg.get_secret(key) else "미설정 - 여기에 붙여넣기"
 
     with st.form("quick_keys_form", border=False):
-        k1, k2 = st.columns(2)
+        k0, k1 = st.columns(2)
+        in_serp = k0.text_input("SerpApi API 키 (항공권 조회)", value="", type="password",
+                                placeholder=_ph("SERPAPI_API_KEY"))
         in_gemini = k1.text_input("Gemini API 키 (AIza...)", value="", type="password",
                                   placeholder=_ph("GEMINI_API_KEY"))
+
+        k2, k3 = st.columns(2)
         in_tg_tok = k2.text_input("텔레그램 봇 토큰 (123456:ABC...)", value="", type="password",
                                   placeholder=_ph("TELEGRAM_BOT_TOKEN"))
-
-        k3, k4 = st.columns(2)
         in_tg_cid = k3.text_input("텔레그램 Chat ID (숫자)", value="",
                                   placeholder=_ph("TELEGRAM_CHAT_ID"))
+
+        k4, k5 = st.columns(2)
         in_gh_repo = k4.text_input("GitHub 저장소 (아이디/저장소명)", value="",
                                    placeholder=_ph("GITHUB_REPO") + " (예: UNJUNGSAM/Airplane-FARE-WATCH)")
-
-        in_gh_tok = st.text_input("GitHub 토큰 (선택, ghp_...)", value="", type="password",
+        in_gh_tok = k5.text_input("GitHub 토큰 (선택, ghp_...)", value="", type="password",
                                   placeholder=_ph("GITHUB_TOKEN"))
 
         b1, b2 = st.columns([3, 1])
@@ -161,6 +192,7 @@ with st.expander("⚙️ 이 브라우저 세션에서만 키를 임시로 적�
     if btn_save:
         applied = []
         for label, key, raw in (
+            ("SerpApi", "SERPAPI_API_KEY", in_serp),
             ("Gemini", "GEMINI_API_KEY", in_gemini),
             ("텔레그램 토큰", "TELEGRAM_BOT_TOKEN", in_tg_tok),
             ("텔레그램 Chat ID", "TELEGRAM_CHAT_ID", in_tg_cid),
@@ -239,6 +271,7 @@ with st.expander("🔍 연동 상태 진단 도우미 (클릭하여 확인)"):
     st.markdown("**2. 각 항목별 실제 감지 여부와 출처:**")
     lines = []
     for key, optional in (
+        ("SERPAPI_API_KEY", False),
         ("GEMINI_API_KEY", False),
         ("GEMINI_MODEL", True),
         ("TELEGRAM_BOT_TOKEN", False),

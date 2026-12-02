@@ -217,9 +217,16 @@ class GoogleFlightsProvider(FlightProvider):
     def _extract_data_js(html: str) -> str:
         from selectolax.lexbor import LexborHTMLParser
 
+        if "<title>Verifying...</title>" in html:
+            raise FastFlightsError(
+                "Google Flights가 클라우드 IP에 봇 검증을 요구해 조회가 차단되었습니다. "
+                "설정에서 SERPAPI_API_KEY를 등록하면 정상 조회됩니다."
+            )
         script = LexborHTMLParser(html).css_first(r"script.ds\:1")
         if script is None:
-            raise FastFlightsError("응답에서 데이터 스크립트를 찾을 수 없습니다 (차단 의심)")
+            raise FastFlightsError(
+                "응답에서 데이터 스크립트를 찾을 수 없습니다 (Google 차단 의심 · SERPAPI_API_KEY 등록 권장)"
+            )
         return script.text()
 
     @staticmethod
@@ -236,7 +243,9 @@ class GoogleFlightsProvider(FlightProvider):
             raise FastFlightsError("응답에 data 필드가 없습니다")
         data = js.split("data:", 1)[1].rsplit(",", 1)[0]
         if data.endswith("errorHasStatus: true"):
-            raise FastFlightsError("Google이 오류 응답을 반환했습니다")
+            raise FastFlightsError(
+                "Google이 오류 응답을 반환했습니다 (클라우드 IP 차단 · 설정에서 SERPAPI_API_KEY를 등록해 주세요)"
+            )
 
         payload = json.loads(data)
         if len(payload) < 4 or not payload[3] or not payload[3][0]:

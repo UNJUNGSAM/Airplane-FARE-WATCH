@@ -87,11 +87,16 @@ from app.services.gemini_service import (  # noqa: E402
     parse_watch_query_fallback,  # noqa: F401
     summarize_gemini_error,  # noqa: F401
 )
+from app.providers.base import FlightProvider  # noqa: E402
 from app.providers.google_flights import GoogleFlightsProvider  # noqa: E402
+from app.providers.serpapi_flights import (  # noqa: E402
+    SerpApiFlightsProvider,
+    check_serpapi_account,  # noqa: F401
+)
 
 # 각 페이지가 "이 버전 이상의 shared 가 필요하다"고 선언할 때 쓰는 표식.
 # 비교는 문자열 사전순이므로 반드시 "YYYY-MM-DD.NN" 꼴을 유지한다.
-SHARED_REVISION = "2026-12-02.03"
+SHARED_REVISION = "2026-12-02.04"
 
 CURRENCIES = ["KRW", "USD", "JPY", "EUR", "TWD", "THB", "SGD", "HKD", "AUD", "GBP"]
 HOUR_OPTIONS = ["제한없음"] + [f"{h:02d}시" for h in range(24)]
@@ -102,7 +107,7 @@ LOGO_URL = "https://images.kiwi.com/airlines/64/{code}.png"
 PRODUCT_NAME = "Airplane Fare Watch"
 PRODUCT_SUB = "항공권 가격 감시 콘솔"
 PRODUCT_SHORT = "Airplane Fare Watch"
-CHECK_INTERVAL_TEXT = "30분"
+CHECK_INTERVAL_TEXT = "24시간"
 
 # 상단 헤더 탭 (키, 표시명, 스크립트 경로)
 NAV: list[tuple[str, str, str]] = [
@@ -899,8 +904,14 @@ def get_gemini() -> GeminiService:
 
 
 @st.cache_resource
-def get_provider() -> GoogleFlightsProvider:
+def _provider_for(serpapi_key: str) -> FlightProvider:
+    if serpapi_key:
+        return SerpApiFlightsProvider(serpapi_key)
     return GoogleFlightsProvider()
+
+
+def get_provider() -> FlightProvider:
+    return _provider_for(config.SERPAPI_API_KEY or "")
 
 
 # ---------------------------------------------------------------------------
@@ -1501,8 +1512,13 @@ _MARK_SVG = (
 
 
 def engine_state() -> dict[str, Any]:
-    tg, gh, gm = config.telegram_ready(), github_sync.ready(), config.gemini_ready()
-    base = {"telegram": tg, "github": gh, "gemini": gm}
+    tg, gh, gm, sp = (
+        config.telegram_ready(),
+        github_sync.ready(),
+        config.gemini_ready(),
+        config.serpapi_ready(),
+    )
+    base = {"telegram": tg, "github": gh, "gemini": gm, "serpapi": sp}
     if tg and gh:
         return {**base, "dot": "dot-ok", "label": "감시 가동", "ready": True}
     if tg or gh:

@@ -304,6 +304,71 @@ def main() -> int:
     if not g.available:
         check("키 없으면 analyze_deal 빈 문자열", g.analyze_deal(watch_old, 1, {}) == "")
 
+    # ---------- SerpApi Google Flights 제공자 파싱 ----------
+    from app.providers.serpapi_flights import SerpApiFlightsProvider
+
+    sp = SerpApiFlightsProvider("test-key")
+    w_serp = WatchCondition(
+        label="다낭 연말",
+        origin="ICN",
+        destination="DAD",
+        trip_type="round",
+        depart_date="2026-12-30",
+        return_date="2027-01-03",
+        adults=2,
+        currency="KRW",
+        dep_hour_from=20,
+        dep_hour_to=23,
+        ret_hour_from=12,
+        ret_hour_to=23,
+        max_stops=0,
+    )
+    sp_params = sp._build_params(w_serp)
+    check("SerpApi engine=google_flights", sp_params["engine"] == "google_flights")
+    check("SerpApi 왕복 type=1", sp_params["type"] == "1" and sp_params["return_date"] == "2027-01-03")
+    check("SerpApi 직항 stops=1", sp_params["stops"] == "1")
+    check("SerpApi 시간대 필터", sp_params["outbound_times"] == "20,23" and sp_params["return_times"] == "12,23")
+    sample_payload = {
+        "best_flights": [
+            {
+                "price": 542000,
+                "flights": [
+                    {
+                        "airline": "티웨이항공",
+                        "flight_number": "TW 125",
+                        "departure_airport": {"id": "ICN", "time": "2026-12-30 21:10"},
+                        "arrival_airport": {"id": "DAD", "time": "2026-12-31 00:05"},
+                    }
+                ],
+            }
+        ],
+        "other_flights": [
+            {
+                "price": 498000,
+                "flights": [
+                    {
+                        "airline": "비엣젯항공",
+                        "flight_number": "VJ 879",
+                        "departure_airport": {"id": "ICN", "time": "2026-12-30 22:30"},
+                        "arrival_airport": {"id": "HAN", "time": "2026-12-31 01:15"},
+                    },
+                    {
+                        "airline": "비엣젯항공",
+                        "flight_number": "VJ 501",
+                        "departure_airport": {"id": "HAN", "time": "2026-12-31 06:00"},
+                        "arrival_airport": {"id": "DAD", "time": "2026-12-31 07:20"},
+                    },
+                ],
+                "layovers": [{"id": "HAN", "name": "Hanoi"}],
+            }
+        ],
+    }
+    parsed_offers = sp._parse_payload(sample_payload, currency="KRW")
+    parsed_offers.sort(key=lambda o: o.price)
+    check("SerpApi 오퍼 2건 파싱", len(parsed_offers) == 2)
+    check("SerpApi 최저가 경유 오퍼 파싱", parsed_offers[0].price == 498000.0 and parsed_offers[0].stops == 1 and parsed_offers[0].layovers == "HAN")
+    check("SerpApi 직항 항공사 코드 추출", parsed_offers[1].airline == "티웨이항공" and parsed_offers[1].airline_codes == ["TW"] and parsed_offers[1].is_best is True)
+
     print()
     if failures:
         print(f"총 {len(failures)}개 실패: {failures}")

@@ -1,9 +1,10 @@
 name: flight-monitor
 
-# 30분마다 항공권 가격을 확인하고, 변경된 DB를 저장소에 커밋한다.
+# 매일 오전 9시(KST) 항공권 가격을 확인하고, 변경된 DB를 저장소에 커밋한다.
+# (SerpApi 무료 한도 월 250회 보호: 6개 조건 × 30일 = 월 180회 + 수동 조회 여유)
 on:
   schedule:
-    - cron: "*/30 * * * *"   # UTC 기준 30분 주기 (KST 기준 30분 주기와 동일 간격)
+    - cron: "0 0 * * *"       # UTC 00:00 = 매일 KST 09:00 (하루 1회)
   workflow_dispatch:          # Actions 탭에서 수동 실행 가능
 
 permissions:
@@ -39,6 +40,7 @@ jobs:
 
       - name: 항공권 가격 감시 실행
         env:
+          SERPAPI_API_KEY: ${{ secrets.SERPAPI_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}

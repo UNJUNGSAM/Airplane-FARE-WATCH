@@ -20,6 +20,7 @@ if str(ROOT) not in sys.path:
 from app import config  # noqa: E402
 from app.database import Database  # noqa: E402
 from app.providers.google_flights import GoogleFlightsProvider  # noqa: E402
+from app.providers.serpapi_flights import SerpApiFlightsProvider  # noqa: E402
 from app.services.checker import run_full_cycle  # noqa: E402
 from app.services.gemini_service import GeminiService  # noqa: E402
 
@@ -40,16 +41,19 @@ def main() -> int:
         logger.info("활성 감시 조건이 없습니다. Streamlit 대시보드에서 조건을 등록하세요.")
         return 0
     if len(watches) > 20:
-        # 20건 × 48회/일 ≈ 1,000회 조회. 구글이 요청을 차단하기 시작할 수 있는 규모다.
         logger.warning(
-            "활성 조건이 %d건입니다. 하루 %d회 조회는 차단 위험이 있으니 "
-            ".github/workflows/monitor.yml 의 cron 을 '0 * * * *'(1시간)로 늘리는 것을 권장합니다.",
-            len(watches), len(watches) * 48,
+            "활성 조건이 %d건입니다. API 무료 한도 및 차단 방지를 위해 조건 수나 "
+            ".github/workflows/monitor.yml 의 cron 주기를 점검하세요.",
+            len(watches),
         )
 
-    provider = GoogleFlightsProvider()
+    if config.serpapi_ready():
+        provider = SerpApiFlightsProvider(config.SERPAPI_API_KEY or "")
+    else:
+        provider = GoogleFlightsProvider()
     gemini = GeminiService()
-    logger.info("Gemini 분석: %s | Telegram 알림: %s",
+    logger.info("가격 제공자: %s | Gemini 분석: %s | Telegram 알림: %s",
+                provider.name,
                 "활성" if gemini.available else "비활성(키 없음)",
                 "활성" if config.telegram_ready() else "비활성(키 없음)")
 

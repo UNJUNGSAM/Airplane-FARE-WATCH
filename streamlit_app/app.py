@@ -71,6 +71,7 @@ if recheck:
     total_w = len(active_watches)
     prog_bar = st.progress(0, text=f"가동 중인 조건 {total_w}건 조회를 시작합니다...")
     ok_cnt, noti_cnt = 0, 0
+    first_err = ""
     provider = shared.get_provider()
     gemini = shared.get_gemini()
     for idx, w in enumerate(active_watches):
@@ -84,12 +85,15 @@ if recheck:
             res = {"ok": False, "error": str(exc)}
         if res.get("ok"):
             ok_cnt += 1
+        elif not first_err:
+            first_err = str(res.get("error") or "조회 실패")
         if res.get("notified"):
             noti_cnt += 1
     prog_bar.empty()
     sync = shared.sync_commit("chore: 수동 전체 가격 조회", base_sha) if ok_cnt else "local"
     st.session_state["dash_cycle"] = {
-        "total": total_w, "ok": ok_cnt, "notified": noti_cnt, "sync": sync,
+        "total": total_w, "ok": ok_cnt, "notified": noti_cnt,
+        "sync": sync, "error": first_err,
     }
     st.rerun()
 
@@ -97,6 +101,8 @@ cycle = st.session_state.pop("dash_cycle", None)
 if cycle:
     msg = (f"전체 {cycle['total']:,}건 중 {cycle['ok']:,}건을 조회하였습니다."
            f" 핫딜 알림 {cycle['notified']:,}건을 발송하였습니다.")
+    if cycle.get("ok", 0) < cycle.get("total", 0) and cycle.get("error"):
+        msg += f"\n\n실패 사유: {cycle['error']}"
     note = shared.sync_note(cycle.get("sync", "local"))
     if note:
         msg += " " + note
@@ -231,6 +237,7 @@ slab = (
     f'<b class="mono">{checked_n:,} / {active_n:,}건</b></div>'
     f'<div class="kv"><span>최근 감시 시각</span>'
     f'<b class="mono">{shared.last_check_text(watches)}</b></div>'
+    f'<div class="kv"><span>가격 조회 (SerpApi)</span>{_state(eng.get("serpapi", False))}</div>'
     f'<div class="kv"><span>텔레그램 알림</span>{_state(eng["telegram"])}</div>'
     f'<div class="kv"><span>GitHub 동기화</span>{_state(eng["github"])}</div>'
     f'<div class="kv"><span>Gemini 분석</span>{_state(eng["gemini"])}</div>'
