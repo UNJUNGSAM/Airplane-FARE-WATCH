@@ -87,15 +87,19 @@ def _app_is_ready(page) -> bool:
 
 
 def _is_baking(page) -> bool:
-    """'in the oven' 등 기동 중 안내 화면인지 판별."""
-    try:
-        body = (page.inner_text("body", timeout=1500) or "").lower()
-        return any(k in body for k in ("in the oven", "getting your app ready", "spinning up", "waking up"))
-    except Exception:  # noqa: BLE001
-        return False
+    """'in the oven' 등 기동 중 안내 화면인지 판별 (메인 + iframe 포함)."""
+    frames = [page] + [f for f in page.frames if f != page.main_frame]
+    for frame in frames:
+        try:
+            body = (frame.inner_text("body", timeout=1000) or "").lower()
+            if any(k in body for k in ("in the oven", "getting your app ready", "spinning up", "waking up")):
+                return True
+        except Exception:  # noqa: BLE001
+            continue
+    return False
 
 
-def ping_url(browser, url: str, wake_wait_sec: int = 120, dwell_sec: int = 10) -> tuple[bool, str]:
+def ping_url(browser, url: str, wake_wait_sec: int = 180, dwell_sec: int = 15) -> tuple[bool, str]:
     """URL 1개를 실제 브라우저로 방문하여 활성 상태를 유지한다."""
     context = browser.new_context(
         viewport={"width": 1280, "height": 800},
@@ -105,13 +109,21 @@ def ping_url(browser, url: str, wake_wait_sec: int = 120, dwell_sec: int = 10) -
         ),
     )
     page = context.new_page()
+    ws_connected = False
+
+    def _on_ws(ws) -> None:
+        nonlocal ws_connected
+        if "_stcore/stream" in (ws.url or ""):
+            ws_connected = True
+
+    page.on("websocket", _on_ws)
     try:
         logger.info("접속 시작: %s", url)
         page.goto(url, wait_until="domcontentloaded", timeout=45_000)
         time.sleep(4)
 
         woken = _find_and_click_wake(page)
-        deadline = time.monotonic() + (wake_wait_sec if (woken or _is_baking(page)) else 35)
+        deadline = time.monotonic() + (wake_wait_sec if (woken or _is_baking(page)) else 45)
 
         ready = False
         while time.monotonic() < deadline:
@@ -121,13 +133,24 @@ def ping_url(browser, url: str, wake_wait_sec: int = 120, dwell_sec: int = 10) -
             if not woken and _find_and_click_wake(page):
                 woken = True
                 deadline = max(deadline, time.monotonic() + wake_wait_sec)
+            elif _is_baking(page):
+                deadline = max(deadline, time.monotonic() + 60)
             time.sleep(3)
 
         if ready:
-            logger.info("앱 렌더링 확인 완료 (%s) — WebSocket 활성 유지 %d초 대기", url, dwell_sec)
+            # 실제 브라우저 활동 신호(마우스 이동·스크롤)를 보내 Community Cloud 비활성 타이머를 확실히 초기화
+            try:
+                page.mouse.move(320, 260)
+                page.mouse.wheel(0, 120)
+            except Exception:  # noqa: BLE001
+                pass
+            logger.info(
+                "앱 렌더링 확인 완료 (%s, ws=%s) — WebSocket 활성 유지 %d초 대기",
+                url, "연결됨" if ws_connected else "확인중", dwell_sec,
+            )
             time.sleep(dwell_sec)
             status = "WOKEN_UP" if woken else "ALIVE"
-            logger.info("[%s] %s", status, url)
+            logger.info("[%s] %s (ws=%s)", status, url, ws_connected)
             return True, status
 
         title = ""

@@ -1,8 +1,9 @@
 name: keep-alive
 
 # Streamlit Community Cloud 절전('Your app is in the oven...') 방지.
-# 6시간마다 Headless Chromium으로 앱에 접속해 WebSocket 세션을 열어 두고,
-# 혹시 이미 절전 상태라면 "Yes, get this app back up!" 버튼을 자동 클릭해 깨웁니다.
+# Streamlit Community Cloud는 12시간 이상 브라우저 트래픽이 없으면 앱을 절전시킵니다.
+# GitHub Actions 무료 크론이 혼잡 시간대에 누락·지연되는 현상을 방어하기 위해
+# 비혼잡 분(:23)에 2시간마다(12시간당 6회) Headless Chromium으로 접속합니다.
 #
 # 설정 방법:
 #   GitHub 저장소 -> Settings -> Secrets and variables -> Actions -> Variables
@@ -11,7 +12,7 @@ name: keep-alive
 #      Value: https://내-앱-주소.streamlit.app
 on:
   schedule:
-    - cron: "15 */6 * * *"    # 하루 4회 (6시간 간격)
+    - cron: "23 */2 * * *"    # 2시간마다 비혼잡 분(:23) 실행 (하루 12회)
   workflow_dispatch:
     inputs:
       urls:
@@ -51,6 +52,13 @@ jobs:
           else
             echo "has_url=true" >> "$GITHUB_OUTPUT"
           fi
+
+      - name: Playwright 브라우저 캐시
+        if: steps.check_url.outputs.has_url == 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-v1
 
       - name: Playwright 및 Chromium 설치
         if: steps.check_url.outputs.has_url == 'true'

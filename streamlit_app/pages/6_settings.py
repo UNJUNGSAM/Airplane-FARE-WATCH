@@ -222,17 +222,15 @@ st.markdown(
     <div class="ap-panel">
       <div class="ap-panel-h">
         Streamlit Cloud 자동 깨우기 워크플로우
-        <span class="ap-badge ok"><span class="ap-dot dot-ok"></span>6시간마다 자동 접속</span>
+        <span class="ap-badge ok"><span class="ap-dot dot-ok"></span>2시간마다 자동 접속</span>
       </div>
       <div class="ap-panel-b" style="padding-top:12px;font-size:13px;line-height:1.7;color:#334155;">
-        Streamlit Community Cloud는 일정 시간 방문이 없으면 앱을 절전 상태로 전환하며, 다시 열 때
+        Streamlit Community Cloud는 <b>12시간 이상</b> 방문이 없으면 앱을 절전 상태로 전환하며, 다시 열 때
         <b>"Your app is in the oven..."(베이크/재기동)</b> 화면이 1~2분간 표시됩니다.<br>
-        이를 막기 위해 <code>.github/workflows/keep-alive.yml</code>이 <b>6시간마다 실제 헤드리스 브라우저(Chromium)로 앱에 접속</b>해
+        이를 막기 위해 <code>.github/workflows/keep-alive.yml</code>이 <b>2시간마다(비혼잡 :23분) 실제 헤드리스 브라우저(Chromium)로 앱에 접속</b>해
         WebSocket 세션을 유지하고, 혹시 절전 상태라면 깨우기 버튼을 자동으로 눌러 줍니다.<br><br>
-        <b>최초 1회 설정 방법:</b> GitHub 저장소 → <b>Settings</b> → <b>Secrets and variables</b> → <b>Actions</b> →
-        <b>Variables</b> 탭 → <b>New repository variable</b>:<br>
-        • Name: <code>STREAMLIT_APP_URL</code> (앱이 여러 개면 <code>STREAMLIT_APP_URLS</code>에 쉼표로 구분)<br>
-        • Value: 이 사이트 주소 (예: <code>https://내-앱-주소.streamlit.app</code>)
+        <b>참고:</b> GitHub Actions 무료 크론이 드물게 장시간 지연되는 경우까지 완전히 막으려면, 무료 외부 크론(<code>cron-job.org</code>)에서
+        4~6시간마다 <code>keep-alive.yml</code>의 <code>workflow_dispatch</code> API를 호출하도록 연결하면 100% 정시에 실행됩니다.
       </div>
     </div>
     """,

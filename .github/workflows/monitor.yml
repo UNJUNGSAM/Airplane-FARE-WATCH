@@ -1,10 +1,11 @@
 name: flight-monitor
 
-# 매일 오전 9시(KST) 항공권 가격을 확인하고, 변경된 DB를 저장소에 커밋한다.
+# 매일 오전 9시 17분(KST) 항공권 가격을 확인하고, 변경된 DB를 저장소에 커밋한다.
+# (정각 UTC 00:00은 GitHub Actions 크론 혼잡 누락이 잦아 비혼잡 분 :17 사용)
 # (SerpApi 무료 한도 월 250회 보호: 6개 조건 × 30일 = 월 180회 + 수동 조회 여유)
 on:
   schedule:
-    - cron: "0 0 * * *"       # UTC 00:00 = 매일 KST 09:00 (하루 1회)
+    - cron: "17 0 * * *"      # UTC 00:17 = 매일 KST 09:17 (하루 1회, 비혼잡 분)
   workflow_dispatch:          # Actions 탭에서 수동 실행 가능
 
 permissions:
