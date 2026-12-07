@@ -86,11 +86,11 @@ else:
     st.markdown(
         f'<div class="ap-panel"><div class="ap-panel-h">알림 기록'
         f'<span class="n">{len(shown):,} / 전체 {len(notis):,}건</span></div>'
-        f'<table class="ap-simple"><thead><tr>'
+        f'<div class="ap-scroll"><table class="ap-simple"><thead><tr>'
         f'<th style="width:165px;">발송 시각</th><th style="width:210px;">노선</th>'
         f'<th class="num" style="width:120px;">가격</th>'
         f'<th>판정 사유</th></tr></thead>'
-        f'<tbody>{rows}</tbody></table></div>',
+        f'<tbody>{rows}</tbody></table></div></div>',
         unsafe_allow_html=True,
     )
     st.markdown(

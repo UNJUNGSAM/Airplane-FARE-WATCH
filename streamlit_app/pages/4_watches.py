@@ -121,8 +121,8 @@ with st.container(border=True):
     st.markdown(
         f'<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">'
         f'<div style="font-size:13px;font-weight:700;color:#0f172a;">일괄 관리'
-        f'<span style="font-weight:500;color:#64748b;margin-left:8px;">'
-        f'표시 {len(filtered_watches):,}건 · 선택됨 <b style="color:#0284c7;">{len(selected_ids):,}건</b> · '
+        f'<span style="font-weight:500;color:#556274;margin-left:8px;">'
+        f'표시 {len(filtered_watches):,}건 · 선택됨 <b style="color:#0369a1;">{len(selected_ids):,}건</b> · '
         f'중지 {len(inactive):,}건 · 만료 {len(expired_list):,}건</span></div>'
         f'</div>',
         unsafe_allow_html=True,
@@ -490,7 +490,7 @@ else:
                 f'<div class="ap-wcard-head">'
                 f'<div class="ap-wcard-route">'
                 f'<span>{flag}</span>'
-                f'<span class="mono" style="color:#0284c7;font-size:12.5px;">{shared.watch_code(w)}</span>'
+                f'<span class="mono" style="color:#0369a1;font-size:12.5px;">{shared.watch_code(w)}</span>'
                 f'<span class="mono">{html.escape(w.origin)} → {html.escape(w.destination)}</span>'
                 f'<span>{html.escape(shared.route_title(w))}</span>'
                 f'{status_badge} {trip_badge} {stops_badge}'

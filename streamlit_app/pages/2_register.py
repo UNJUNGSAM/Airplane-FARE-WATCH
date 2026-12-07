@@ -148,7 +148,7 @@ if cur_mode == REG_MODES[0]:
         st.markdown(
             '<div style="font-size:15px;font-weight:700;color:#0f172a;margin-bottom:4px;">'
             '원하는 항공권 조건을 편하게 문장으로 입력해 보세요</div>'
-            '<div style="font-size:12.5px;color:#64748b;margin-bottom:12px;">'
+            '<div style="font-size:12.5px;color:#556274;margin-bottom:12px;">'
             '목적지 여러 곳, 왕복/편도, 직항, 출발 시간대, 목표 가격을 한 문장에 적으면 '
             'Gemini가 조건 카드로 자동 변환합니다. 변환된 값은 등록 전에 자유롭게 수정할 수 있습니다.</div>',
             unsafe_allow_html=True,
@@ -199,10 +199,10 @@ if cur_mode == REG_MODES[0]:
         gemini_ready = shared.get_gemini().available
         ac2.markdown(
             (
-                '<div style="font-size:12px;color:#059669;font-weight:600;">'
+                '<div style="font-size:12px;color:#047857;font-weight:600;">'
                 '● Gemini AI 연동됨 (응답 지연 시 내장 파서 자동 보조)</div>'
                 if gemini_ready else
-                '<div style="font-size:12px;color:#d97706;font-weight:600;">'
+                '<div style="font-size:12px;color:#b45309;font-weight:600;">'
                 '● GEMINI_API_KEY 미설정 — 내장 한국어 파서로 분석합니다</div>'
             ),
             unsafe_allow_html=True,
@@ -522,7 +522,7 @@ elif cur_mode == REG_MODES[1]:
         st.markdown(
             '<div style="font-size:15px;font-weight:700;color:#0f172a;margin-bottom:4px;">'
             '노선 · 일정 · 필터를 직접 지정해 등록합니다</div>'
-            '<div style="font-size:12.5px;color:#64748b;margin-bottom:14px;">'
+            '<div style="font-size:12.5px;color:#556274;margin-bottom:14px;">'
             '왕복/편도 전환과 직접 입력 칸이 즉시 반응합니다. 추가 도착 공항을 고르면 같은 일정으로 함께 등록됩니다.</div>',
             unsafe_allow_html=True,
         )
@@ -583,7 +583,7 @@ elif cur_mode == REG_MODES[1]:
 
         if trip == "왕복":
             qcols = st.columns([1.2, 1, 1, 1, 1, 2.5], vertical_alignment="center")
-            qcols[0].markdown('<span style="font-size:12px;color:#64748b;font-weight:600;">기간 빠른 설정:</span>', unsafe_allow_html=True)
+            qcols[0].markdown('<span style="font-size:12px;color:#556274;font-weight:600;">기간 빠른 설정:</span>', unsafe_allow_html=True)
             for qidx, (qlabel, nights) in enumerate((("2박 3일", 2), ("3박 4일", 3), ("4박 5일", 4), ("일주일", 7)), start=1):
                 qcols[qidx].button(
                     qlabel, key=f"qdur_{nights}", width="stretch",

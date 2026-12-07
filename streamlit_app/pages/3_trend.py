@@ -95,7 +95,7 @@ if not shown_watches:
     st.info("선택한 필터 조건에 일치하는 감시 조건이 없습니다.")
     st.stop()
 
-INK3, LINE, BLUE, NAVY = "#64748b", "#e2e8f0", "#0284c7", "#0f2942"
+INK3, LINE, BLUE, NAVY = "#556274", "#e2e8f0", "#0369a1", "#0f2942"
 MONO = "IBM Plex Mono, Consolas, monospace"
 
 
@@ -116,10 +116,10 @@ def _render_trend_card(w, highlighted: bool = False):
             st.markdown(
                 f'<div style="font-size:16px;font-weight:700;color:#0f172a;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">'
                 f'<span>{flag}</span>'
-                f'<span class="mono" style="color:#0284c7;font-size:13px;">{shared.watch_code(w)}</span>'
+                f'<span class="mono" style="color:#0369a1;font-size:13px;">{shared.watch_code(w)}</span>'
                 f'<span class="mono">{html.escape(w.origin)} → {html.escape(w.destination)}</span>'
                 f'<span>{html.escape(shared.route_title(w))}</span>'
-                f'<span style="font-size:12.5px;color:#64748b;font-weight:500;">({shared.schedule_text(w)})</span>'
+                f'<span style="font-size:12.5px;color:#556274;font-weight:500;">({shared.schedule_text(w)})</span>'
                 f'{shared.deal_badge_html(deal)}{focus_badge}'
                 f'</div>',
                 unsafe_allow_html=True,
@@ -136,7 +136,7 @@ def _render_trend_card(w, highlighted: bool = False):
 
         if not hist:
             st.markdown(
-                '<div style="padding:14px 4px;color:#64748b;font-size:13px;">'
+                '<div style="padding:14px 4px;color:#556274;font-size:13px;">'
                 '아직 가격 데이터가 충분하지 않습니다. 항공편 조회 또는 대시보드에서 <b>지금 조회</b>를 누르시면 즉시 기록됩니다.</div>',
                 unsafe_allow_html=True,
             )
