@@ -45,7 +45,10 @@ def check_watch(
         return result
 
     if not offers:
-        result["error"] = "조회된 항공편이 없습니다."
+        # 확인 시각은 남겨 두어, 화면에서 '조건에 맞는 항공편 없음'으로
+        # 표시하고 예전에 조회된 항공편 목록을 현재 결과처럼 보이지 않게 한다.
+        db.update_watch_fields(watch.id, last_checked_at=now_str())
+        result["error"] = "조건에 맞는 항공편이 없습니다."
         return result
 
     best = offers[0]

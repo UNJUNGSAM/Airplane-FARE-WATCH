@@ -145,14 +145,14 @@ CSS = """
   --surface-subtle: #f8fafc;
   --ink: #0f172a;
   --ink-2: #334155;
-  --ink-3: #64748b;
+  --ink-3: #556274;
   --navy: #0f2942;
   --navy-hover: #173a5e;
-  --blue: #0284c7;
+  --blue: #0369a1;
   --blue-soft: rgba(2, 132, 199, 0.08);
   --teal: #0d9488;
-  --ok: #059669;
-  --warn: #d97706;
+  --ok: #047857;
+  --warn: #b45309;
   --danger: #dc2626;
   --line: #e2e8f0;
   --line-strong: #cbd5e1;
@@ -237,7 +237,7 @@ section[data-testid="stMain"] .block-container,
   gap: 4px !important; flex-wrap: nowrap;
 }
 .st-key-ap_tabs > [data-testid="stElementContainer"] {
-  width: auto !important;
+  width: auto !important; flex: 0 0 auto !important;
   display: flex; align-items: center;
 }
 .st-key-ap_tabs [data-testid="stMarkdown"],
@@ -281,7 +281,7 @@ section[data-testid="stMain"] .block-container,
 .dot-ok { background: var(--ok); }
 .dot-warn { background: var(--warn); }
 .dot-danger { background: var(--danger); }
-.dot-idle { background: #94a3b8; }
+.dot-idle { background: #8291a6; }
 .dot-teal { background: var(--teal); }
 
 /* 페이지 타이틀 바 (컴팩트한 위계) ------------------------------------- */
@@ -297,7 +297,7 @@ section[data-testid="stMain"] .block-container,
 .ap-title-left { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .ap-title-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .ap-eyebrow-badge {
-  font-size: 10px; letter-spacing: .07em; text-transform: uppercase;
+  font-size: 11px; letter-spacing: .07em; text-transform: uppercase;
   font-weight: 700; color: var(--blue); background: var(--blue-soft);
   padding: 2px 7px; border-radius: 5px; font-family: var(--font-mono);
 }
@@ -314,7 +314,7 @@ h1.ap-title,
   font-size: 11.5px; color: var(--ink-3);
   display: flex; flex-direction: column; align-items: flex-end; line-height: 1.25;
 }
-.ap-metablock-inline .k { font-size: 10.5px; font-weight: 500; color: var(--ink-3); }
+.ap-metablock-inline .k { font-size: 11px; font-weight: 500; color: var(--ink-3); }
 .ap-metablock-inline .v { font-size: 12px; font-weight: 700; color: var(--ink); }
 .ap-cta {
   display: inline-flex; align-items: center; gap: 5px;
@@ -384,7 +384,7 @@ h1.ap-title,
   font-family: var(--font-sans); font-size: 11px; color: var(--ink-3);
   font-weight: 600; margin-left: 1px;
 }
-.ap-tile .s { font-size: 11px; color: #94a3b8; white-space: nowrap; }
+.ap-tile .s { font-size: 11px; color: var(--ink-3); white-space: nowrap; }
 
 /* 패널 · 우측 레일 ----------------------------------------------------- */
 .ap-panel {
@@ -416,9 +416,12 @@ h1.ap-title,
   padding: 18px 20px 16px; color: #dbe5f0;
   box-shadow: var(--shadow);
 }
-.ap-slab h4 {
-  color: #fff; font-size: 12.5px; font-weight: 700; margin: 0 0 8px; letter-spacing: .01em;
+.stApp .ap-slab h2, .stApp .ap-slab h4 {
+  color: #fff !important; font-size: 12.5px !important; font-weight: 700 !important;
+  margin: 0 0 8px !important; padding: 0 !important; letter-spacing: .01em !important; line-height: 1.4 !important;
 }
+.ap-slab [data-testid="stHeaderActionElements"],
+.ap-titlebar [data-testid="stHeaderActionElements"] { display: none !important; }
 .ap-slab .kv {
   display: flex; align-items: center; justify-content: space-between; gap: 10px;
   padding: 8px 0; border-bottom: 1px solid rgba(255,255,255,.10); font-size: 12.5px;
@@ -507,7 +510,7 @@ details.ap-details[open] .ap-chev { transform: rotate(90deg); color: var(--blue)
 .ap-flight .tm { font-size: 13px; font-weight: 600; color: var(--ink); }
 .ap-flight .tm .arw { color: var(--ink-3); margin: 0 4px; font-weight: 400; }
 .ap-flight .tm .pd {
-  color: var(--danger); font-size: 10px; font-weight: 700;
+  color: var(--danger); font-size: 11px; font-weight: 700;
   margin-left: 2px; vertical-align: super;
 }
 .ap-flight .air { color: var(--ink-3); }
@@ -521,6 +524,7 @@ details.ap-details[open] .ap-chev { transform: rotate(90deg); color: var(--blue)
   font-weight: 600; margin-left: 3px;
 }
 .ap-cell-verdict { display: flex; justify-content: flex-end; }
+.ap-verdict-inline { display: none; margin-top: 4px; justify-content: flex-end; }
 .ap-nodata { font-size: 11.5px; color: var(--ink-3); }
 
 .ap-trend { font-size: 12px; font-weight: 700; white-space: nowrap; margin-top: 3px; }
@@ -536,7 +540,7 @@ details.ap-details[open] .ap-chev { transform: rotate(90deg); color: var(--blue)
 }
 .ap-badge.ok { background: rgba(5, 150, 105, 0.11); color: #047857; }
 .ap-badge.teal { background: rgba(13, 148, 136, 0.12); color: #0f766e; }
-.ap-badge.warn { background: rgba(217, 119, 6, 0.12); color: #b45309; }
+.ap-badge.warn { background: rgba(217, 119, 6, 0.12); color: #92400e; }
 .ap-badge.danger { background: rgba(220, 38, 38, 0.10); color: #b91c1c; }
 .ap-badge.mute { background: var(--surface-2); color: var(--ink-3); }
 .ap-badge.navy { background: var(--navy); color: #fff; }
@@ -675,6 +679,8 @@ details.ap-details[open] .ap-chev { transform: rotate(90deg); color: var(--blue)
 .ap-figure-none { font-family: var(--font-sans); font-size: 15px; color: var(--ink-3); font-weight: 500; }
 
 /* 일반 표 (알림 기록 등) ------------------------------------------------ */
+.ap-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.ap-scroll .ap-simple { min-width: 780px; }
 .ap-simple { width: 100%; border-collapse: collapse; }
 .ap-simple th {
   background: var(--surface-subtle); border-bottom: 1px solid var(--line);
@@ -690,7 +696,7 @@ details.ap-details[open] .ap-chev { transform: rotate(90deg); color: var(--blue)
 .ap-simple td.num { text-align: right; }
 
 /* Streamlit 위젯 -------------------------------------------------------- */
-.stButton > button, .stFormSubmitButton > button, .stLinkButton > a, .stDownloadButton > button {
+.stButton button, .stFormSubmitButton button, .stLinkButton a, .stDownloadButton button {
   border-radius: var(--r-ctl) !important;
   border: 1px solid var(--line) !important;
   background: var(--surface) !important;
@@ -701,10 +707,10 @@ details.ap-details[open] .ap-chev { transform: rotate(90deg); color: var(--blue)
   padding: 4px 14px !important;
   transition: border-color .14s ease, background .14s ease, color .14s ease;
 }
-.stButton > button:hover, .stFormSubmitButton > button:hover, .stLinkButton > a:hover {
+.stButton button:hover, .stFormSubmitButton button:hover, .stLinkButton a:hover {
   border-color: var(--line-strong) !important; background: var(--surface-subtle) !important; color: var(--ink) !important;
 }
-.stButton > button p, .stFormSubmitButton > button p, .stLinkButton > a p, .stDownloadButton > button p {
+.stButton button p, .stFormSubmitButton button p, .stLinkButton a p, .stDownloadButton button p {
   font-size: 12.5px !important; font-weight: 600 !important;
 }
 button[kind="primary"], button[kind="primaryFormSubmit"],
@@ -715,14 +721,14 @@ button[kind="primary"]:hover, button[kind="primaryFormSubmit"]:hover,
 [data-testid="stBaseButton-primary"]:hover, [data-testid="stBaseButton-primaryFormSubmit"]:hover {
   background: var(--navy-hover) !important; border-color: var(--navy-hover) !important; color: #fff !important;
 }
-.stButton > button:disabled { opacity: 0.48 !important; cursor: not-allowed !important; }
+.stButton button:disabled { opacity: 0.48 !important; cursor: not-allowed !important; }
 
 .stTextInput input, .stTextArea textarea, .stNumberInput input, .stDateInput input {
   border-radius: var(--r-ctl) !important;
   font-size: 13px !important;
 }
 .stTextInput input::placeholder, .stTextArea textarea::placeholder {
-  font-size: 12.5px !important; color: #94a3b8 !important;
+  font-size: 12.5px !important; color: var(--ink-3) !important;
 }
 .stNumberInput input, .stDateInput input { font-family: var(--font-mono) !important; font-size: 13px !important; }
 [data-baseweb="select"] > div { border-radius: var(--r-ctl) !important; min-height: 36px !important; font-size: 13px !important; }
@@ -858,13 +864,46 @@ hr { border-color: var(--line) !important; }
   }
   .ap-thead, .ap-row { grid-template-columns: 120px minmax(0, 1fr) 104px 86px; gap: 8px; padding: 12px 12px; }
   .ap-c-spark, .ap-c-verdict { display: none !important; }
+  .ap-verdict-inline { display: flex; }
   .ap-offer { grid-template-columns: 36px 130px minmax(0, 1fr) 120px; gap: 8px; padding: 10px 12px; }
   .ap-offer .ap-c-stops { display: none !important; }
   .ap-offer-round { grid-template-columns: 36px minmax(0, 1fr) 120px; gap: 8px; padding: 10px 12px; }
   .ap-times { font-size: 15px; }
 }
 @media (max-width: 640px) {
-  .block-container { padding-top: 8px !important; padding-left: 10px !important; padding-right: 10px !important; }
+  /* 휴대폰: 1줄 = 로고 + 상태, 2줄~ = 메뉴 4칸 격자 (가로 스크롤·겹침 없음) */
+  .st-key-ap_nav { padding: 8px 10px; }
+  .st-key-ap_nav.st-key-ap_nav [data-testid="stHorizontalBlock"] {
+    flex-wrap: wrap !important; row-gap: 8px !important; column-gap: 6px !important;
+  }
+  .st-key-ap_nav.st-key-ap_nav [data-testid="stColumn"]:first-child { order: 1; }
+  .st-key-ap_nav.st-key-ap_nav [data-testid="stColumn"]:last-child {
+    order: 2; margin-left: auto;
+  }
+  .st-key-ap_nav.st-key-ap_nav [data-testid="stColumn"]:nth-child(2) {
+    order: 3; flex: 1 1 100% !important; width: 100% !important; min-width: 100% !important;
+  }
+  .st-key-ap_nav.st-key-ap_nav .st-key-ap_tabs {
+    display: grid !important; grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 4px !important; overflow: visible; width: 100%;
+  }
+  .st-key-ap_tabs > [data-testid="stElementContainer"] { width: 100% !important; min-width: 0; }
+  .st-key-ap_tabs [data-testid="stMarkdown"],
+  .st-key-ap_tabs [data-testid="stMarkdownContainer"],
+  .st-key-ap_tabs [data-testid="stPageLink"] { width: 100%; }
+  .st-key-ap_tabs [data-testid="stPageLink"] a,
+  .ap-tab-active {
+    width: 100%; justify-content: center; height: 34px;
+    padding: 0 4px !important; font-size: 12.5px !important;
+    background: var(--surface-subtle) !important;
+  }
+  .ap-tab-active { background: var(--navy) !important; }
+  .st-key-ap_tabs [data-testid="stPageLink"] a p,
+  .st-key-ap_tabs [data-testid="stPageLink"] a span { font-size: 12.5px !important; }
+  /* Streamlit 마크다운의 음수 하단 여백(-1rem) 때문에 로고·상태 칸 높이가
+     실제보다 작게 잡혀 아래 메뉴 줄과 겹치던 문제 방지 */
+  .st-key-ap_nav [data-testid="stMarkdownContainer"] { margin-bottom: 0 !important; }
+  .block-container { padding-top: 8px !important; padding-left: 14px !important; padding-right: 14px !important; }
   .ap-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ap-tile { padding: 7px 10px; }
   .ap-tile .v { font-size: 14.5px; }
@@ -874,6 +913,13 @@ hr { border-color: var(--line) !important; }
   .ap-offer > *:first-child, .ap-offer .ap-c-stops { display: none !important; }
   .ap-offer-round { grid-template-columns: minmax(0, 1fr) 105px; }
   .ap-offer-round > *:first-child { display: none !important; }
+}
+@media (max-width: 370px) {
+  /* iPhone SE 등 좁은 화면: '항공편 조회'가 칸 안에 들어가도록 */
+  .st-key-ap_tabs [data-testid="stPageLink"] a,
+  .ap-tab-active { padding: 0 2px !important; font-size: 11.5px !important; letter-spacing: -.03em; }
+  .st-key-ap_tabs [data-testid="stPageLink"] a p,
+  .st-key-ap_tabs [data-testid="stPageLink"] a span { font-size: 11.5px !important; letter-spacing: -.03em; }
 }
 </style>
 """
@@ -1409,7 +1455,7 @@ def require_auth() -> None:
         'background:linear-gradient(135deg,#0f2942,#0284c7);margin-bottom:12px;">'
         f'{_MARK_SVG}</div>'
         '<div style="font-size:21px;font-weight:800;color:#0f172a;letter-spacing:-.02em;">Airplane Fare Watch</div>'
-        '<div style="font-size:13px;color:#64748b;margin-top:6px;">'
+        '<div style="font-size:13px;color:#556274;margin-top:6px;">'
         '접근하려면 비밀번호를 입력하여 주십시오.</div></div>',
         unsafe_allow_html=True,
     )
@@ -1821,7 +1867,7 @@ def logo_urls(codes: list[str]) -> list[str]:
 def logos_html(codes: list[str], size: int = 22) -> str:
     imgs = [
         f'<img src="{url}" width="{size}" height="{size}" '
-        f'onerror="this.style.display=\'none\'" alt="">'
+        f'loading="lazy" alt="">'
         for url in logo_urls(codes)[:3]
     ]
     return f'<span class="ap-logos">{"".join(imgs)}</span>' if imgs else ""
@@ -1866,7 +1912,7 @@ def sparkline_svg(history: list[dict[str, Any]], width: int = 104, height: int =
         f'<svg width="{width}" height="{height}" viewBox="0 0 {width} {height}" '
         f'role="img" aria-label="최근 {n}회 가격 추이">'
         f'<polygon points="{area}" fill="rgba(2,132,199,.12)"/>'
-        f'<polyline points="{line}" fill="none" stroke="#0284c7" stroke-width="1.7" '
+        f'<polyline points="{line}" fill="none" stroke="#0369a1" stroke-width="1.7" '
         f'stroke-linejoin="round" stroke-linecap="round"/>'
         f'<circle cx="{lx:.1f}" cy="{ly:.1f}" r="2.8" fill="#0f2942"/></svg>'
     )
@@ -2100,6 +2146,7 @@ def watch_expandable_row_html(w: WatchCondition, d: dict[str, Any]) -> str:
     <div class="ap-c-price ap-cell-price">
       <div class="ap-price">{num(stats.get('last'))}<span class="cur">{esc(w.currency)}</span></div>
       {trend_html(deal.get('trend_pct'))}
+      <div class="ap-verdict-inline">{deal_badge_html(deal)}</div>
     </div>
     <div class="ap-c-verdict ap-cell-verdict">{deal_badge_html(deal)}</div>
     <div class="ap-c-link" style="text-align:right;white-space:nowrap;">
@@ -2201,11 +2248,20 @@ def offer_row_html(o: dict[str, Any], currency: str, search_url: str, rank: int,
 def load_watch_data(db: Database, w: WatchCondition) -> dict[str, Any]:
     hist = db.get_history(w.id, days=30)
     stats = db.price_stats(w.id, days=30, percentile=w.percentile, history=hist)
+    offers = db.get_latest_offers(w.id)
+    deal = deal_status(stats, hist)
+    # 마지막 확인에서 조건에 맞는 항공편이 없었으면, 그 전에 조회된 항공편·가격을
+    # 현재 결과처럼 보여 주지 않는다.
+    latest_ts = offers[0].get("checked_at") if offers else None
+    if w.last_checked_at and (latest_ts is None or latest_ts < w.last_checked_at):
+        offers = []
+        stats = dict(stats, last=None)
+        deal = dict(deal, level="unknown", label="맞는 항공편 없음", trend_pct=None)
     return {
         "stats": stats,
         "history": hist,
-        "deal": deal_status(stats, hist),
-        "offers": db.get_latest_offers(w.id),
+        "deal": deal,
+        "offers": offers,
     }
 
 

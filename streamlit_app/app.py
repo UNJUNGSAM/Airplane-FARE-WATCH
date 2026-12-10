@@ -229,7 +229,7 @@ def _state(ok: bool, on: str = "연동", off: str = "미설정") -> str:
 
 
 slab = (
-    '<div class="ap-slab"><h4>감시 엔진 상태</h4>'
+    '<div class="ap-slab"><h2>감시 엔진 상태</h2>'
     f'<div class="kv"><span>운영 상태</span>'
     f'<span class="st"><span class="ap-dot {eng["dot"]}"></span>{eng["label"]}</span></div>'
     f'<div class="kv"><span>자동 감시 주기</span><b class="mono">{shared.CHECK_INTERVAL_TEXT}</b></div>'

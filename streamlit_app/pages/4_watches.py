@@ -121,8 +121,8 @@ with st.container(border=True):
     st.markdown(
         f'<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">'
         f'<div style="font-size:13px;font-weight:700;color:#0f172a;">일괄 관리'
-        f'<span style="font-weight:500;color:#64748b;margin-left:8px;">'
-        f'표시 {len(filtered_watches):,}건 · 선택됨 <b style="color:#0284c7;">{len(selected_ids):,}건</b> · '
+        f'<span style="font-weight:500;color:#556274;margin-left:8px;">'
+        f'표시 {len(filtered_watches):,}건 · 선택됨 <b style="color:#0369a1;">{len(selected_ids):,}건</b> · '
         f'중지 {len(inactive):,}건 · 만료 {len(expired_list):,}건</span></div>'
         f'</div>',
         unsafe_allow_html=True,
@@ -348,7 +348,7 @@ def render_edit_form(w) -> None:
     reset_base = o2.checkbox(
         "알림·판정 기준 초기화",
         key=k + "reset",
-        help="노선이나 일정을 바꾼 경우, 첫 관측가와 직전 알림가 기준을 초기화합니다.",
+        help="노선·일정·시간대·경유 조건을 바꾸면 이전 가격 기록과 판정 기준이 자동으로 초기화됩니다. 조건은 그대로 두고 기준만 다시 잡고 싶을 때 체크하세요.",
     )
 
     sc1, sc2, _ = st.columns([1.6, 1.0, 3.4])
@@ -403,7 +403,7 @@ def render_edit_form(w) -> None:
         fields["last_notified_price"] = None
 
     synced = shared.edit_with_sync(
-        lambda dbase, _id=w.id, _f=fields: dbase.update_watch_fields(_id, **_f),
+        lambda dbase, _id=w.id, _f=fields: dbase.edit_watch(_id, **_f),
         f"feat: 감시 조건 수정 [{shared.watch_code(w)}]",
     )
 
@@ -490,7 +490,7 @@ else:
                 f'<div class="ap-wcard-head">'
                 f'<div class="ap-wcard-route">'
                 f'<span>{flag}</span>'
-                f'<span class="mono" style="color:#0284c7;font-size:12.5px;">{shared.watch_code(w)}</span>'
+                f'<span class="mono" style="color:#0369a1;font-size:12.5px;">{shared.watch_code(w)}</span>'
                 f'<span class="mono">{html.escape(w.origin)} → {html.escape(w.destination)}</span>'
                 f'<span>{html.escape(shared.route_title(w))}</span>'
                 f'{status_badge} {trip_badge} {stops_badge}'
