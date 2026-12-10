@@ -369,6 +369,41 @@ def main() -> int:
     check("SerpApi 최저가 경유 오퍼 파싱", parsed_offers[0].price == 498000.0 and parsed_offers[0].stops == 1 and parsed_offers[0].layovers == "HAN")
     check("SerpApi 직항 항공사 코드 추출", parsed_offers[1].airline == "티웨이항공" and parsed_offers[1].airline_codes == ["TW"] and parsed_offers[1].is_best is True)
 
+    # ---------- 조건 수정 시 이전 가격 기록 정리 ----------
+    tmp2 = Path(tempfile.mkdtemp()) / "edit.db"
+    db2 = Database(str(tmp2))
+    db2.init_schema()
+    wid = db2.add_watch(WatchCondition(origin="ICN", destination="PVG", trip_type="one-way",
+                                       depart_date="2026-12-31"))
+    layover = FlightOffer(airline="경유항공", price=310000, currency="KRW", stops=1)
+    direct = FlightOffer(airline="직항항공", price=650000, currency="KRW", stops=0)
+    db2.add_price_record(wid, layover, checked_at="2026-12-07T10:00:00")
+    db2.add_offer_snapshot(wid, [layover], checked_at="2026-12-07T10:00:00", top_n=5)
+    db2.update_watch_fields(wid, first_seen_price=310000.0, last_checked_at="2026-12-07T10:00:00")
+
+    check("라벨만 수정하면 기록 유지",
+          db2.edit_watch(wid, label="상하이") is False
+          and len(db2.get_history(wid, days=3650)) == 1)
+    check("경유 조건 변경 시 이전 기록 삭제",
+          db2.edit_watch(wid, max_stops=0) is True
+          and db2.get_history(wid, days=3650) == []
+          and db2.get_latest_offers(wid) == [])
+    w2 = db2.get_watch(wid)
+    check("경유 조건 변경 시 판정 기준 초기화",
+          w2.first_seen_price is None and w2.last_checked_at is None and w2.max_stops == 0)
+
+    # 예전 버전에서 조건만 바뀌고 남아 있던 경유 기록 → 시작 시 자동 정리
+    db2.add_price_record(wid, layover, checked_at="2026-12-08T10:00:00")
+    db2.add_price_record(wid, direct, checked_at="2026-12-09T10:00:00")
+    db2.add_offer_snapshot(wid, [layover], checked_at="2026-12-08T10:00:00", top_n=5)
+    db2.update_watch_fields(wid, first_seen_price=310000.0)
+    db2.init_schema()
+    hist2 = db2.get_history(wid, days=3650)
+    check("시작 시 경유 조건에 안 맞는 옛 기록 정리",
+          [h["price"] for h in hist2] == [650000.0] and db2.get_latest_offers(wid) == [])
+    check("정리 후 첫 관측가를 남은 기록 기준으로 재설정",
+          db2.get_watch(wid).first_seen_price == 650000.0)
+
     print()
     if failures:
         print(f"총 {len(failures)}개 실패: {failures}")

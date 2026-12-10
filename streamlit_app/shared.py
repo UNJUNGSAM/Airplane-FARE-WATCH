@@ -871,6 +871,38 @@ hr { border-color: var(--line) !important; }
   .ap-times { font-size: 15px; }
 }
 @media (max-width: 640px) {
+  /* 휴대폰: 1줄 = 로고 + 상태, 2줄~ = 메뉴 4칸 격자 (가로 스크롤·겹침 없음) */
+  .st-key-ap_nav { padding: 8px 10px; }
+  .st-key-ap_nav.st-key-ap_nav [data-testid="stHorizontalBlock"] {
+    flex-wrap: wrap !important; row-gap: 8px !important; column-gap: 6px !important;
+  }
+  .st-key-ap_nav.st-key-ap_nav [data-testid="stColumn"]:first-child { order: 1; }
+  .st-key-ap_nav.st-key-ap_nav [data-testid="stColumn"]:last-child {
+    order: 2; margin-left: auto;
+  }
+  .st-key-ap_nav.st-key-ap_nav [data-testid="stColumn"]:nth-child(2) {
+    order: 3; flex: 1 1 100% !important; width: 100% !important; min-width: 100% !important;
+  }
+  .st-key-ap_nav.st-key-ap_nav .st-key-ap_tabs {
+    display: grid !important; grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 4px !important; overflow: visible; width: 100%;
+  }
+  .st-key-ap_tabs > [data-testid="stElementContainer"] { width: 100% !important; min-width: 0; }
+  .st-key-ap_tabs [data-testid="stMarkdown"],
+  .st-key-ap_tabs [data-testid="stMarkdownContainer"],
+  .st-key-ap_tabs [data-testid="stPageLink"] { width: 100%; }
+  .st-key-ap_tabs [data-testid="stPageLink"] a,
+  .ap-tab-active {
+    width: 100%; justify-content: center; height: 34px;
+    padding: 0 4px !important; font-size: 12.5px !important;
+    background: var(--surface-subtle) !important;
+  }
+  .ap-tab-active { background: var(--navy) !important; }
+  .st-key-ap_tabs [data-testid="stPageLink"] a p,
+  .st-key-ap_tabs [data-testid="stPageLink"] a span { font-size: 12.5px !important; }
+  /* Streamlit 마크다운의 음수 하단 여백(-1rem) 때문에 로고·상태 칸 높이가
+     실제보다 작게 잡혀 아래 메뉴 줄과 겹치던 문제 방지 */
+  .st-key-ap_nav [data-testid="stMarkdownContainer"] { margin-bottom: 0 !important; }
   .block-container { padding-top: 8px !important; padding-left: 14px !important; padding-right: 14px !important; }
   .ap-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ap-tile { padding: 7px 10px; }
@@ -881,6 +913,13 @@ hr { border-color: var(--line) !important; }
   .ap-offer > *:first-child, .ap-offer .ap-c-stops { display: none !important; }
   .ap-offer-round { grid-template-columns: minmax(0, 1fr) 105px; }
   .ap-offer-round > *:first-child { display: none !important; }
+}
+@media (max-width: 370px) {
+  /* iPhone SE 등 좁은 화면: '항공편 조회'가 칸 안에 들어가도록 */
+  .st-key-ap_tabs [data-testid="stPageLink"] a,
+  .ap-tab-active { padding: 0 2px !important; font-size: 11.5px !important; letter-spacing: -.03em; }
+  .st-key-ap_tabs [data-testid="stPageLink"] a p,
+  .st-key-ap_tabs [data-testid="stPageLink"] a span { font-size: 11.5px !important; letter-spacing: -.03em; }
 }
 </style>
 """
@@ -2209,11 +2248,20 @@ def offer_row_html(o: dict[str, Any], currency: str, search_url: str, rank: int,
 def load_watch_data(db: Database, w: WatchCondition) -> dict[str, Any]:
     hist = db.get_history(w.id, days=30)
     stats = db.price_stats(w.id, days=30, percentile=w.percentile, history=hist)
+    offers = db.get_latest_offers(w.id)
+    deal = deal_status(stats, hist)
+    # 마지막 확인에서 조건에 맞는 항공편이 없었으면, 그 전에 조회된 항공편·가격을
+    # 현재 결과처럼 보여 주지 않는다.
+    latest_ts = offers[0].get("checked_at") if offers else None
+    if w.last_checked_at and (latest_ts is None or latest_ts < w.last_checked_at):
+        offers = []
+        stats = dict(stats, last=None)
+        deal = dict(deal, level="unknown", label="맞는 항공편 없음", trend_pct=None)
     return {
         "stats": stats,
         "history": hist,
-        "deal": deal_status(stats, hist),
-        "offers": db.get_latest_offers(w.id),
+        "deal": deal,
+        "offers": offers,
     }
 
 

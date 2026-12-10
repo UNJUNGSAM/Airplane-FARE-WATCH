@@ -101,6 +101,13 @@ _WATCH_COLS = [
     "dep_hour_from", "dep_hour_to", "ret_hour_from", "ret_hour_to", "max_stops",
 ]
 
+# 바뀌면 이전 가격 기록과 비교할 수 없게 되는 '검색 조건' 컬럼
+SEARCH_COLS = (
+    "origin", "destination", "trip_type", "depart_date", "return_date", "adults",
+    "currency", "dep_hour_from", "dep_hour_to", "ret_hour_from", "ret_hour_to",
+    "max_stops",
+)
+
 _UPDATABLE_COLS = {
     "label", "origin", "destination", "trip_type", "depart_date", "return_date",
     "adults", "currency", "target_price", "drop_percent", "percentile",
@@ -194,6 +201,42 @@ class Database:
                 if col not in snap_cols:
                     conn.execute(f"ALTER TABLE offer_snapshots ADD COLUMN {col} {col_type}")
 
+            self._purge_stops_mismatch(conn)
+
+    @staticmethod
+    def _purge_stops_mismatch(conn: sqlite3.Connection) -> None:
+        """현재 경유 조건(max_stops)에 맞지 않는 옛 가격 기록을 정리한다.
+
+        조건을 '직항만'으로 바꾸기 전에 모인 경유편 가격이 남아 있으면
+        최저가·첫 관측가·현재가 판정이 계속 경유편 기준으로 나오기 때문이다.
+        이미 정리된 DB에서는 아무것도 바꾸지 않는다 (반복 실행해도 안전).
+        """
+        rows = conn.execute(
+            "SELECT id, max_stops FROM watch_conditions WHERE max_stops IS NOT NULL"
+        ).fetchall()
+        for r in rows:
+            wid, ms = r["id"], int(r["max_stops"])
+            n_hist = conn.execute(
+                "DELETE FROM price_history WHERE watch_id = ? AND COALESCE(stops, 0) > ?",
+                (wid, ms),
+            ).rowcount
+            conn.execute(
+                "DELETE FROM offer_snapshots WHERE watch_id = ? "
+                "AND (COALESCE(stops, 0) > ? OR COALESCE(return_stops, 0) > ?)",
+                (wid, ms, ms),
+            )
+            if n_hist:
+                first = conn.execute(
+                    "SELECT price FROM price_history WHERE watch_id = ? "
+                    "ORDER BY checked_at ASC, id ASC LIMIT 1",
+                    (wid,),
+                ).fetchone()
+                conn.execute(
+                    "UPDATE watch_conditions SET first_seen_price = ?, last_notified_price = NULL "
+                    "WHERE id = ?",
+                    (first["price"] if first else None, wid),
+                )
+
     # ------------------------------------------------------------------
     # 감시 조건 CRUD
     # ------------------------------------------------------------------
@@ -244,6 +287,30 @@ class Database:
         values = [fields[c] for c in cols] + [watch_id]
         with self._tx() as conn:
             conn.execute(f"UPDATE watch_conditions SET {sets} WHERE id = ?", values)
+
+    def edit_watch(self, watch_id: int, **fields: Any) -> bool:
+        """감시 조건 수정. 검색 조건(노선·날짜·시간대·경유 등)이 바뀌면
+        이전 조건으로 모은 가격 기록·항공편 목록·판정 기준을 함께 비운다.
+
+        (바뀐 조건과 상관없는 옛 가격이 남아 '수정해도 적용이 안 되는'
+         것처럼 보이던 문제 방지) 기록을 비웠으면 True를 반환한다.
+        """
+        with self._tx() as conn:
+            row = conn.execute(
+                "SELECT * FROM watch_conditions WHERE id = ?", (watch_id,)
+            ).fetchone()
+        if row is None:
+            return False
+        changed = any(c in fields and fields[c] != row[c] for c in SEARCH_COLS)
+        if changed:
+            fields = dict(fields, first_seen_price=None, last_notified_price=None,
+                          last_notified_at=None, last_checked_at=None)
+        self.update_watch_fields(watch_id, **fields)
+        if changed:
+            with self._tx() as conn:
+                conn.execute("DELETE FROM price_history WHERE watch_id = ?", (watch_id,))
+                conn.execute("DELETE FROM offer_snapshots WHERE watch_id = ?", (watch_id,))
+        return changed
 
     def set_active(self, watch_id: int, active: bool) -> None:
         self.update_watch_fields(watch_id, active=int(active))

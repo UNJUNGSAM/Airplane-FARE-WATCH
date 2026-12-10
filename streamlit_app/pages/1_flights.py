@@ -167,11 +167,15 @@ with right:
 
     offers = d["offers"]
     if not offers:
+        if w.last_checked_at:
+            empty_msg = (f'마지막 확인({shared.ts(w.last_checked_at)})에서 조건에 맞는 항공편을 '
+                         '찾지 못했습니다. 경유·출발 시간대 조건을 넓히면 결과가 나올 수 있습니다.')
+        else:
+            empty_msg = '조회 기록이 없습니다. 왼쪽의 <b>지금 조회</b>를 눌러 주십시오.'
         st.markdown(
             '<div class="ap-panel">'
             '<div class="ap-panel-h">조회 결과</div>'
-            '<div class="ap-empty">조회 기록이 없습니다. 왼쪽의 '
-            '<b>지금 조회</b>를 눌러 주십시오.</div></div>',
+            f'<div class="ap-empty">{empty_msg}</div></div>',
             unsafe_allow_html=True,
         )
     else:

@@ -348,7 +348,7 @@ def render_edit_form(w) -> None:
     reset_base = o2.checkbox(
         "알림·판정 기준 초기화",
         key=k + "reset",
-        help="노선이나 일정을 바꾼 경우, 첫 관측가와 직전 알림가 기준을 초기화합니다.",
+        help="노선·일정·시간대·경유 조건을 바꾸면 이전 가격 기록과 판정 기준이 자동으로 초기화됩니다. 조건은 그대로 두고 기준만 다시 잡고 싶을 때 체크하세요.",
     )
 
     sc1, sc2, _ = st.columns([1.6, 1.0, 3.4])
@@ -403,7 +403,7 @@ def render_edit_form(w) -> None:
         fields["last_notified_price"] = None
 
     synced = shared.edit_with_sync(
-        lambda dbase, _id=w.id, _f=fields: dbase.update_watch_fields(_id, **_f),
+        lambda dbase, _id=w.id, _f=fields: dbase.edit_watch(_id, **_f),
         f"feat: 감시 조건 수정 [{shared.watch_code(w)}]",
     )
 
