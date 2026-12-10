@@ -481,7 +481,7 @@ if cur_mode == REG_MODES[0]:
 # 2. 상세 직접 입력 (반응형 — st.form 미사용으로 왕복/직접입력 즉시 반영)
 # ===========================================================================
 elif cur_mode == REG_MODES[1]:
-    airport_choices = shared.get_airport_choices()
+    airport_choices = shared.get_airport_choices(with_groups=True)
 
     if st.session_state.pop("_reset_manual_form", False):
         for k in ("f_label", "f_target", "f_extra_dests", "f_orig_direct", "f_dest_direct"):
@@ -523,7 +523,9 @@ elif cur_mode == REG_MODES[1]:
             '<div style="font-size:15px;font-weight:700;color:#0f172a;margin-bottom:4px;">'
             '노선 · 일정 · 필터를 직접 지정해 등록합니다</div>'
             '<div style="font-size:12.5px;color:#556274;margin-bottom:14px;">'
-            '왕복/편도 전환과 직접 입력 칸이 즉시 반응합니다. 추가 도착 공항을 고르면 같은 일정으로 함께 등록됩니다.</div>',
+            '왕복/편도 전환과 직접 입력 칸이 즉시 반응합니다. 추가 도착 공항을 고르면 같은 일정으로 함께 등록됩니다. '
+            '<b>「○○ · 모든 공항」</b>을 고르면 그 도시의 공항마다 조건이 하나씩 등록됩니다 '
+            '(예: 서울 모든 공항 → 상하이 모든 공항 = 인천·김포 × 푸동·홍차오 4건).</div>',
             unsafe_allow_html=True,
         )
 
@@ -551,8 +553,13 @@ elif cur_mode == REG_MODES[1]:
                     "도착 공항 IATA 3글자 직접 입력", key="f_dest_direct", placeholder="예) NRT"
                 ).upper().strip()
 
-        resolved_origin = direct_orig if origin_sel.startswith("DIRECT") else shared.code_from_choice(origin_sel)
-        resolved_dest = direct_dest if dest_sel.startswith("DIRECT") else shared.code_from_choice(dest_sel)
+        origin_codes = [direct_orig] if origin_sel.startswith("DIRECT") else shared.codes_from_choice(origin_sel)
+        main_dest_codes = [direct_dest] if dest_sel.startswith("DIRECT") else shared.codes_from_choice(dest_sel)
+        origin_codes = [c for c in origin_codes if c]
+        main_dest_codes = [c for c in main_dest_codes if c]
+        # 단일 조건 기준 검증·라벨용 대표 공항
+        resolved_origin = origin_codes[0] if origin_codes else ""
+        resolved_dest = main_dest_codes[0] if main_dest_codes else ""
 
         extra_choices = [
             c for c in airport_choices
@@ -616,14 +623,37 @@ elif cur_mode == REG_MODES[1]:
             pctile = g2.slider("하위 백분위 (%)", 1, 30, key="f_pctile")
             cooldown = g3.slider("알림 쿨다운 (시간)", 1, 24, key="f_cooldown")
 
-        # 실시간 중복 확인 안내
+        # 등록될 노선 조합 (출발 공항들 × 도착 공항들) + 실시간 중복 확인
         _trip_v = "round" if trip == "왕복" else "one-way"
         _ret_iso = ret.isoformat() if (trip == "왕복" and ret) else None
-        _dup = _find_same(resolved_origin, resolved_dest, depart.isoformat(), _trip_v, _ret_iso) if (resolved_origin and resolved_dest) else None
+        all_dest_codes: list[str] = list(main_dest_codes)
+        for ech in extra_dests:
+            for c in shared.codes_from_choice(ech):
+                if c not in all_dest_codes:
+                    all_dest_codes.append(c)
+        route_pairs = [(o, d) for o in origin_codes for d in all_dest_codes if o != d]
+        new_pairs: list[tuple[str, str]] = []
+        dup_pairs: list[tuple[tuple[str, str], Any]] = []
+        for o, d in route_pairs:
+            same = _find_same(o, d, depart.isoformat(), _trip_v, _ret_iso)
+            if same is None:
+                new_pairs.append((o, d))
+            else:
+                dup_pairs.append(((o, d), same))
+        _dup = dup_pairs[0][1] if (dup_pairs and not new_pairs) else None
+
+        if len(route_pairs) > 1 and new_pairs:
+            st.info(
+                f"등록될 조건 **{len(new_pairs):,}건**: "
+                + ", ".join(f"{o}→{d}" for o, d in new_pairs)
+                + (f"  (이미 있는 조합 제외: {', '.join(f'{o}→{d}' for (o, d), _ in dup_pairs)})"
+                   if dup_pairs and new_pairs else "")
+            )
         if _dup is not None:
             st.warning(
-                f"동일한 노선·일정 조건이 이미 등록되어 있습니다: **{shared.watch_code(_dup)}** "
-                f"({_dup.label or _dup.route_label}). 다른 날짜나 도착지를 선택하거나 '조건 관리'에서 수정해 주세요."
+                f"동일한 노선·일정 조건이 이미 등록되어 있습니다: "
+                + ", ".join(f"**{shared.watch_code(s)}**" for _, s in dup_pairs)
+                + ". 다른 날짜나 도착지를 선택하거나 '조건 관리'에서 수정해 주세요."
             )
 
         do_check_manual = st.checkbox("등록 직후 현재 가격 1회 바로 조회", value=False, key="manual_check_after")
@@ -634,27 +664,31 @@ elif cur_mode == REG_MODES[1]:
         dep_to_v = shared.hour_value(dep_to_s)
         ret_from_v = shared.hour_value(ret_from_s)
         ret_to_v = shared.hour_value(ret_to_s)
+        # 조합이 여러 개면 첫 신규 조합 기준으로 입력값 검증 (날짜·시간대는 모든 조합 공통)
+        v_orig, v_dest = new_pairs[0] if new_pairs else (resolved_origin, resolved_dest)
         errors = shared.validate_watch_input(
-            resolved_origin, resolved_dest, trip, depart, ret,
+            v_orig, v_dest, trip, depart, ret,
             dep_from_v, dep_to_v, ret_from_v, ret_to_v,
         )
         if _dup is not None:
             errors.append(f"같은 노선·날짜의 조건이 이미 있습니다 ({shared.watch_code(_dup)}).")
+        elif not new_pairs and not errors:
+            errors.append("출발 공항과 도착 공항이 같아 등록할 노선이 없습니다.")
 
         if errors:
             for e in errors:
                 st.error(e)
         else:
             watches_to_add: list[shared.WatchCondition] = []
-            dest_city = (shared.airport_info(resolved_dest).get("city") or resolved_dest).split("(")[0].strip()
+            dest_city = (shared.airport_info(v_dest).get("city") or v_dest).split("(")[0].strip()
             auto_label = label.strip() or (
                 f"{dest_city} {depart.month}/{depart.day} ~ {ret.month}/{ret.day}"
                 if (trip == "왕복" and ret) else f"{dest_city} {depart.month}/{depart.day}"
             )
             watch = shared.draft_to_watch({
                 "label": auto_label,
-                "origin": resolved_origin,
-                "destination": resolved_dest,
+                "origin": new_pairs[0][0],
+                "destination": new_pairs[0][1],
                 "trip_type": _trip_v,
                 "depart_date": depart.isoformat(),
                 "return_date": _ret_iso,
@@ -672,14 +706,13 @@ elif cur_mode == REG_MODES[1]:
             watch.cooldown_hours = float(cooldown)
             watches_to_add.append(watch)
 
-            skipped_extra: list[str] = []
-            for ech in extra_dests:
-                ecode = shared.code_from_choice(ech)
-                if ecode and ecode != resolved_dest:
-                    if _find_same(resolved_origin, ecode, depart.isoformat(), _trip_v, _ret_iso) is None:
-                        watches_to_add.append(shared.clone_watch_for_destination(base=watch, new_dest=ecode))
-                    else:
-                        skipped_extra.append(ecode)
+            # 나머지 조합: 같은 일정·규칙으로 출발·도착 공항만 바꿔 추가
+            # (라벨은 기존 '추가 도착 공항'과 같은 규칙으로 도착 도시에 맞춤)
+            for o, d in new_pairs[1:]:
+                w2 = shared.clone_watch_for_destination(base=watch, new_dest=d)
+                w2.origin = o
+                watches_to_add.append(w2)
+            skipped_extra = [f"{o}→{d}" for (o, d), _ in dup_pairs]
 
             added_ids: list[int] = []
 
@@ -774,7 +807,7 @@ elif cur_mode == REG_MODES[2]:
 
             presets = shared.get_popular_region_presets()
             pr_cols = st.columns(4)
-            all_choices = [c for c in shared.get_airport_choices() if not c.startswith("DIRECT")]
+            all_choices = [c for c in shared.get_airport_choices(with_groups=True) if not c.startswith("DIRECT")]
             avail_choices = [c for c in all_choices if not c.startswith(base_w.origin)]
 
             if st.session_state.pop("_reset_clone_sel", False):
@@ -813,9 +846,9 @@ elif cur_mode == REG_MODES[2]:
 
             dest_codes: list[str] = []
             for ch in selected_dest_choices:
-                code = shared.code_from_choice(ch)
-                if code and code not in dest_codes and code != base_w.origin:
-                    dest_codes.append(code)
+                for code in shared.codes_from_choice(ch):  # '모든 공항'이면 소속 공항 전부
+                    if code and code not in dest_codes and code != base_w.origin:
+                        dest_codes.append(code)
             if direct_input.strip():
                 for raw in direct_input.split(","):
                     c = raw.strip().upper()
