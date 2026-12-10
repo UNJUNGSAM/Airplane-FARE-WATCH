@@ -62,6 +62,20 @@ def main() -> int:
     check("미설정은 그대로 표기", shared.mask(None), "미설정")
     check("설정된 값은 길이만 노출", shared.mask("AIzaSyABCDEFG"), "설정됨 (13자)")
 
+    # --- 도시 '모든 공항' 선택 ---
+    from app.airports import get_airport_choices
+    grouped = get_airport_choices(with_groups=True)
+    sha_all = next(c for c in grouped if c.startswith("상하이 · 모든 공항"))
+    sel_all = next(c for c in grouped if c.startswith("서울 · 모든 공항"))
+    check("상하이 모든 공항 → 푸동·홍차오", shared.codes_from_choice(sha_all), ["PVG", "SHA"])
+    check("서울 모든 공항 → 인천·김포", shared.codes_from_choice(sel_all), ["ICN", "GMP"])
+    check("단일 공항은 1개", shared.codes_from_choice(shared.choice_from_code("DAD")), ["DAD"])
+    check("직접 입력은 빈 목록", shared.codes_from_choice("DIRECT · 직접 입력"), [])
+    check("모든 공항 항목은 대표 공항 바로 앞",
+          grouped[grouped.index(sha_all) + 1], shared.choice_from_code("PVG"))
+    check("기본 목록(수정 화면)에는 모든 공항 항목 없음",
+          any(shared.is_group_choice(c) for c in get_airport_choices()), False)
+
     # --- 날짜 방어 ---
     check("깨진 날짜는 None", shared.safe_date("2026-13-99"), None)
     check("빈 값도 None", shared.safe_date(""), None)

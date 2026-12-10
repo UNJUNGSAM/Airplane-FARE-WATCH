@@ -70,11 +70,13 @@ from app.airports import (  # noqa: E402
     airport_info,
     choice_from_code,
     code_from_choice,
+    codes_from_choice,
     destination_label,
     get_airport_choices,
     get_airports_by_country,
     get_country_list,
     get_popular_region_presets,
+    is_group_choice,
     suggest_cloned_label,
 )
 from app.database import Database  # noqa: E402

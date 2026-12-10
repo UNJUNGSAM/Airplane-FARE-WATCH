@@ -124,9 +124,49 @@ def destination_label(code: str) -> str:
     return f"{city} ({code.upper()})"
 
 
-@lru_cache(maxsize=1)
-def get_airport_choices() -> list[str]:
-    """검색 및 선택용 공항 목록 (한국 공항 상단, 그 외 국가/도시 순)."""
+# 공항이 여러 개인 도시 → '모든 공항'을 고르면 공항별로 조건을 나눠 등록한다.
+# 도시명: 공항 코드 (앞쪽이 대표 공항)
+CITY_GROUPS: dict[str, tuple[str, ...]] = {
+    "서울": ("ICN", "GMP"),
+    "도쿄": ("NRT", "HND"),
+    "오사카": ("KIX", "ITM"),
+    "베이징": ("PEK", "PKX"),
+    "상하이": ("PVG", "SHA"),
+    "방콕": ("BKK", "DMK"),
+    "이스탄불": ("IST", "SAW"),
+    "파리": ("CDG", "ORY"),
+    "런던": ("LHR", "LGW"),
+}
+_GROUP_MARK = " · 모든 공항 ("
+
+
+def group_choice(city: str) -> str:
+    """'모든 공항' 선택 항목 표시 문자열. 예) 상하이 · 모든 공항 (PVG·SHA) 🇨🇳"""
+    codes = CITY_GROUPS[city]
+    flag = _AIRPORTS[codes[0]][2]
+    return f"{city}{_GROUP_MARK}{'·'.join(codes)}) {flag}"
+
+
+def is_group_choice(choice: str | None) -> bool:
+    return bool(choice) and _GROUP_MARK in str(choice)
+
+
+def codes_from_choice(choice: str) -> list[str]:
+    """선택 항목 → 공항 코드 목록. '모든 공항' 항목이면 소속 공항 전부."""
+    if is_group_choice(choice):
+        city = choice.split(_GROUP_MARK, 1)[0].strip()
+        return list(CITY_GROUPS.get(city, ()))
+    code = code_from_choice(choice)
+    return [code] if code else []
+
+
+@lru_cache(maxsize=2)
+def get_airport_choices(with_groups: bool = False) -> list[str]:
+    """검색 및 선택용 공항 목록 (한국 공항 상단, 그 외 국가/도시 순).
+
+    with_groups=True면 '○○ · 모든 공항' 항목을 그 도시 첫 공항 바로 앞에 넣는다.
+    (조건 1건만 다루는 수정·AI 초안 화면은 기본값 False를 그대로 쓴다)
+    """
     korea = []
     others = []
     for code, (city, country, flag) in _AIRPORTS.items():
@@ -141,7 +181,20 @@ def get_airport_choices() -> list[str]:
     korea.sort(key=lambda x: priority.get(x[0], 99))
     others.sort(key=lambda x: (x[0], x[1]))
 
-    return [x[1] for x in korea] + [x[2] for x in others] + ["DIRECT · 직접 입력"]
+    out = [x[1] for x in korea] + [x[2] for x in others]
+    if with_groups:
+        insert_at: dict[int, str] = {}
+        for city, codes in CITY_GROUPS.items():
+            idx = [i for i, e in enumerate(out) if e.split(" · ", 1)[0] in codes]
+            if len(idx) == len(codes):  # 소속 공항이 모두 목록에 있을 때만
+                insert_at[min(idx)] = group_choice(city)
+        grouped: list[str] = []
+        for i, e in enumerate(out):
+            if i in insert_at:
+                grouped.append(insert_at[i])
+            grouped.append(e)
+        out = grouped
+    return out + ["DIRECT · 직접 입력"]
 
 
 def choice_from_code(code: str | None) -> str:
